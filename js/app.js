@@ -6,15 +6,12 @@
 
 const STORAGE_KEY = 'navevents_data';
 const ROUTES = ['home', 'dashboard', 'events', 'guests', 'vendors', 'tasks', 'reports', 'profile', 'login'];
+const DEMO_ADMIN = { id: 'usr-demo-admin', name: 'Alex Rivera', email: 'admin@navevents.demo', passwordHash: '3eb3fe66b31e3b4d10fa70b5cad49c7112294af6ae4e476a1c405155d45aa121', role: 'admin', avatar: 'AR' };
 
 /* ---------------- Default seed data ---------------- */
 const SEED_DATA = {
-  user: {
-    name: 'Alex Rivera',
-    email: 'alex@navevents.example',
-    role: 'admin',
-    avatar: 'AR',
-  },
+  user: null,
+  users: [DEMO_ADMIN],
   events: [
     {
       id: 'evt-101',
@@ -90,6 +87,7 @@ let state = {
 let currentRoute = 'login';
 
 const canManageRecords = (user = state.user) => Boolean(user && ['admin', 'planner'].includes(user.role));
+const pageHref = (route) => route === 'home' ? 'index.html' : `${route}.html`;
 
 function getVisibleEvents() {
   if (!state.user || state.user.role !== 'guest') return state.events;
@@ -108,6 +106,7 @@ function loadState() {
       state = {
         ...SEED_DATA,
         ...parsed,
+        users: Array.isArray(parsed.users) && parsed.users.length ? parsed.users : [DEMO_ADMIN],
         events: Array.isArray(parsed.events) ? parsed.events : SEED_DATA.events,
         guests: Array.isArray(parsed.guests) ? parsed.guests : SEED_DATA.guests,
         vendors: Array.isArray(parsed.vendors) ? parsed.vendors : SEED_DATA.vendors,
@@ -153,6 +152,12 @@ function fmtMoney(n) {
   return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 0 }).format(Number(n) || 0);
 }
 
+async function hashPassword(password) {
+  const bytes = new TextEncoder().encode(password);
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
 function escapeHtml(text) {
   const div = document.createElement('div');
   div.textContent = text === null || text === undefined ? '' : text;
@@ -167,9 +172,29 @@ function statusBadgeClass(status) {
 function navigate(route) {
   if (!ROUTES.includes(route)) route = 'home';
   route = guardRouteAccess(route);
+  if (window.location.pathname.toLowerCase().endsWith(pageHref(route).toLowerCase())) {
+    currentRoute = route;
+    render();
+    return;
+  }
+  window.location.assign(pageHref(route));
+}
+
+function getPageRoute() {
+  const file = window.location.pathname.split('/').pop().toLowerCase();
+  const page = file.replace(/\.html$/, '');
+  return page === 'index' || !page ? 'home' : page;
+}
+
+function initializePageRoute() {
+  const requestedRoute = getPageRoute();
+  const route = ROUTES.includes(requestedRoute) ? guardRouteAccess(requestedRoute) : 'home';
+  if (route !== requestedRoute) {
+    window.location.replace(pageHref(route));
+    return false;
+  }
   currentRoute = route;
-  if (location.hash.replace('#', '') !== route) location.hash = route;
-  render();
+  return true;
 }
 
 function guardRouteAccess(route) {
@@ -181,32 +206,6 @@ function guardRouteAccess(route) {
 }
 
 function setupRouter() {
-  window.addEventListener('hashchange', () => {
-    const route = location.hash.replace('#', '') || (state.user ? 'home' : 'login');
-    if (!ROUTES.includes(route)) {
-      location.hash = state.user ? 'home' : 'login';
-      return;
-    }
-    const allowedRoute = guardRouteAccess(route);
-    if (allowedRoute !== route) {
-      location.hash = allowedRoute;
-      return;
-    }
-    currentRoute = route;
-    render();
-  });
-
-  // Nav link clicks (data-route attributes)
-  document.addEventListener('click', (e) => {
-    const link = e.target.closest('[data-route]');
-    if (!link) return;
-    const route = link.getAttribute('data-route');
-    if (ROUTES.includes(route)) {
-      e.preventDefault();
-      navigate(route);
-    }
-  });
-
 }
 
 /* ---------------- Auth UI ---------------- */
@@ -236,7 +235,6 @@ function updateAuthUI() {
   // role-based nav visibility
   const isAdmin = user.role === 'admin';
   const isPlanner = user.role === 'planner';
-  const isStaff = user.role === 'staff';
 
   $$('[data-role="admin-only"]').forEach(el => (el.style.display = isAdmin ? '' : 'none'));
   $$('[data-role="planner-plus"]').forEach(el => (el.style.display = (isAdmin || isPlanner) ? '' : 'none'));
@@ -245,7 +243,7 @@ function updateAuthUI() {
     const r = link.getAttribute('data-route');
     link.classList.toggle('active', r === currentRoute);
     // staff cannot access reports
-    if (r === 'reports' && isStaff) link.style.display = 'none';
+    if (r === 'reports' && !canManageRecords(user)) link.style.display = 'none';
     else link.style.display = '';
   });
 
@@ -254,6 +252,7 @@ function updateAuthUI() {
     userLabel.textContent = user.name;
     btnUser.setAttribute('aria-expanded', 'false');
     btnNew.style.display = (isAdmin || isPlanner) ? 'inline-flex' : 'none';
+    btnNew.disabled = !(isAdmin || isPlanner);
     if (menuUserName) menuUserName.textContent = user.name;
     if (menuRole) {
       menuRole.textContent = user.role.charAt(0).toUpperCase() + user.role.slice(1);
@@ -304,8 +303,20 @@ function setupMobileNavigation() {
   });
 }
 
-$('#btn-user')?.addEventListener('click', toggleUserMenu);
-$('#btn-new-event')?.addEventListener('click', () => openEventModal());
+document.addEventListener('DOMContentLoaded', () => {
+  $('#btn-user')?.addEventListener('click', () => {
+    if (!state.user) {
+      navigate('login');
+      return;
+    }
+    toggleUserMenu();
+  });
+  $('#btn-new-event')?.addEventListener('click', () => openEventModal());
+  $$('[data-route]').forEach(link => {
+    const route = link.dataset.route;
+    if (ROUTES.includes(route)) link.href = pageHref(route);
+  });
+});
 
 /* ---------------- Rendering: Pages ---------------- */
 function render() {
@@ -359,45 +370,60 @@ function renderLogin(container) {
           <span class="brand-name">Nav<span class="brand-accent">Events</span></span>
         </a>
         <h2>Welcome back</h2>
+        <div class="auth-tabs"><button class="auth-tab active" type="button" data-auth-mode="signin">Sign in</button><button class="auth-tab" type="button" data-auth-mode="signup">Sign up</button></div>
+        <p class="auth-error" id="auth-error" role="alert" hidden></p>
         <form id="login-form">
+          <div class="field signup-only" hidden><label for="login-name">Name</label><input id="login-name" autocomplete="name" /></div>
           <div class="field">
             <label for="login-email">Email address</label>
-            <input type="email" id="login-email" placeholder="you@company.com" />
+            <input type="email" id="login-email" placeholder="you@company.com" autocomplete="email" required />
           </div>
-          <div class="field">
-            <label for="login-role">Role</label>
-            <select id="login-role">
-              <option value="admin">Administrator</option>
-              <option value="planner">Event Planner</option>
-              <option value="staff">Staff</option>
-              <option value="guest">Guest</option>
-            </select>
-          </div>
-          <button class="btn btn-primary btn-block" id="btn-login" type="submit">Enter platform</button>
+          <div class="field"><label for="login-password">Password</label><input type="password" id="login-password" autocomplete="current-password" required minlength="8" /></div>
+          <button class="btn btn-primary btn-block" id="btn-login" type="submit">Sign in</button>
         </form>
         <div class="login-footer">
-          Demo accounts pre-loaded &middot; data persists in browser storage
+          Demo admin: <strong>admin@navevents.demo</strong> / <strong>Admin123!</strong><br />Demo account data is stored in this browser only.
         </div>
       </div>
     </section>
   `;
-  $('#login-form').addEventListener('submit', (event) => {
+  let mode = 'signin';
+  $$('[data-auth-mode]').forEach(tab => tab.addEventListener('click', () => {
+    mode = tab.dataset.authMode;
+    $$('[data-auth-mode]').forEach(item => item.classList.toggle('active', item === tab));
+    $('.signup-only').hidden = mode !== 'signup';
+    $('#login-name').required = mode === 'signup';
+    $('#login-password').autocomplete = mode === 'signup' ? 'new-password' : 'current-password';
+    $('#btn-login').textContent = mode === 'signup' ? 'Create team account' : 'Sign in';
+    $('#auth-error').hidden = true;
+  }));
+  $('#login-form').addEventListener('submit', async (event) => {
     event.preventDefault();
-    const email = $('#login-email').value.trim() || 'demo@navevents.example';
-    const role = $('#login-role').value;
-    const names = { admin: 'Alex Rivera', planner: 'Maya Patel', staff: 'James Okafor', guest: 'Casey Lee' };
-    const avatars = { admin: 'AR', planner: 'MP', staff: 'JO', guest: 'CL' };
-    const seedUser = SEED_DATA.user;
-    state.user = {
-      name: role === 'guest'
-        ? (state.guests.find(guest => guest.email.toLowerCase() === email.toLowerCase())?.name || names[role])
-        : (role === 'admin' && email.toLowerCase() === seedUser.email ? seedUser.name : names[role] || 'Demo User'),
-      email,
-      role,
-      avatar: avatars[role] || 'DU',
-    };
+    const email = $('#login-email').value.trim().toLowerCase();
+    const password = $('#login-password').value;
+    const passwordHash = await hashPassword(password);
+    const error = $('#auth-error');
+    if (mode === 'signup') {
+      if (state.users.some(account => account.email.toLowerCase() === email)) {
+        error.textContent = 'An account with this email already exists.';
+        error.hidden = false;
+        return;
+      }
+      const name = $('#login-name').value.trim();
+      const account = { id: `usr-${Date.now()}`, name, email, passwordHash, role: 'staff', avatar: name.split(/\s+/).map(part => part[0]).join('').slice(0, 2).toUpperCase() };
+      state.users.push(account);
+      state.user = { id: account.id, name: account.name, email: account.email, role: account.role, avatar: account.avatar };
+    } else {
+      const account = state.users.find(item => item.email.toLowerCase() === email && item.passwordHash === passwordHash);
+      if (!account) {
+        error.textContent = 'Email or password is incorrect.';
+        error.hidden = false;
+        return;
+      }
+      state.user = { id: account.id, name: account.name, email: account.email, role: account.role, avatar: account.avatar };
+    }
     saveState();
-    navigate(role === 'guest' ? 'events' : 'dashboard');
+    navigate('dashboard');
   });
 }
 
@@ -725,7 +751,8 @@ function renderEvents(container) {
       return matchText && matchStatus;
     });
     if (filtered.length === 0) {
-      list.innerHTML = `<div class="empty-state"><div class="avatar">📭</div><h2>No events found</h2><p>Try adjusting your search or filter.</p></div>`;
+    list.innerHTML = `<div class="empty-state"><div class="avatar">${visibleEvents.length ? '⌕' : 'N'}</div><h2>${visibleEvents.length ? 'No matching events' : 'No events yet'}</h2><p>${visibleEvents.length ? 'Try adjusting your search or filter.' : 'Create your first event to get the planning workspace started.'}</p>${!visibleEvents.length && canManage ? '<button class="btn btn-primary" id="empty-new-event">Create an event</button>' : ''}</div>`;
+      $('#empty-new-event')?.addEventListener('click', () => openEventModal());
       return;
     }
     list.innerHTML = filtered.map(ev => renderEventCard(ev)).join('');
@@ -815,7 +842,7 @@ function openEventModal(id) {
   modal.innerHTML = `
     <div class="modal">
       <div class="modal-header">
-        <div class="modal-title">${existing ? 'Edit Event' : 'New Event'}</div>
+        <div class="modal-title">${existing ? (readOnly ? 'Event details' : 'Edit Event') : 'New Event'}</div>
         <button class="modal-close" aria-label="Close">&times;</button>
       </div>
       <div class="modal-body">
@@ -852,7 +879,7 @@ function openEventModal(id) {
       </div>
       <div class="modal-footer">
         <button class="btn btn-outline" id="btn-modal-cancel">Cancel</button>
-        ${isEdit ? `<button class="btn btn-outline" id="btn-modal-delete" style="color:var(--color-error);border-color:var(--color-error);">Delete</button>` : ``}
+        ${isEdit && !readOnly ? `<button class="btn btn-outline" id="btn-modal-delete" style="color:var(--color-error);border-color:var(--color-error);">Delete</button>` : ``}
         ${!readOnly ? `<button class="btn btn-primary" id="btn-modal-save">${isEdit ? 'Save changes' : 'Create event'}</button>` : ''}
       </div>
     </div>
@@ -900,7 +927,8 @@ function openEventModal(id) {
     }
     saveState();
     modal.remove();
-    render();
+    if (!existing) navigate('events');
+    else render();
   });
 }
 
@@ -981,7 +1009,7 @@ function renderGuests(container) {
         </tr>
       `;
     }).join('');
-    tbody.innerHTML = rows || `<tr><td colspan="6" style="text-align:center;padding:var(--sp-xl);color:var(--color-body);">No guests found.</td></tr>`;
+    tbody.innerHTML = rows || `<tr><td colspan="6" style="text-align:center;padding:var(--sp-xl);color:var(--color-body);">No guest records yet. Add guests from an event to see them here.</td></tr>`;
 
     $$('.edit-guest').forEach(btn => {
       btn.addEventListener('click', () => {
@@ -1123,7 +1151,7 @@ function renderVendors(container) {
         </tr>
       `;
     }).join('');
-    tbody.innerHTML = rows || `<tr><td colspan="6" style="text-align:center;padding:var(--sp-xl);color:var(--color-body);">No vendors.</td></tr>`;
+    tbody.innerHTML = rows || `<tr><td colspan="6" style="text-align:center;padding:var(--sp-xl);color:var(--color-body);">No vendor partners yet. Vendors will appear here when added to an event.</td></tr>`;
 
     $$('.edit-vendor').forEach(btn => {
       btn.addEventListener('click', () => openVendorModal(btn.getAttribute('data-id')));
@@ -1258,7 +1286,7 @@ function renderTasks(container) {
           </div>
         </div>
       `;
-    }).join('');
+    }).join('') || '<div class="empty-state"><h2>No tasks yet</h2><p>Create a task to track the next step for an event.</p></div>';
 
     $$('.task-checkbox').forEach(cb => {
       const toggleTask = () => {
@@ -1456,6 +1484,7 @@ document.addEventListener('click', (event) => {
 /* ---------- Profile ---------- */
 function renderProfile(container) {
   const user = state.user;
+  const adminUsers = user.role === 'admin' ? state.users : [];
   container.innerHTML = `
     <section>
       <div class="page-head">
@@ -1484,13 +1513,27 @@ function renderProfile(container) {
           </div>
         </div>
       </div>
+      ${user.role === 'admin' ? `
+        <section class="card card-compact" style="margin-top:var(--sp-xl);">
+          <div class="card-body"><h3 class="card-title">Team accounts</h3>
+            <p class="caption" style="margin-bottom:var(--sp-md);">New sign-ups join as Staff. Change a role to grant or remove planner access.</p>
+            <div class="table-wrap"><table><thead><tr><th>Name</th><th>Email</th><th>Role</th></tr></thead><tbody>
+              ${adminUsers.map(account => `<tr><td>${escapeHtml(account.name)}</td><td>${escapeHtml(account.email)}</td><td>${account.email === DEMO_ADMIN.email ? '<span class="badge badge--confirmed">Admin account</span>' : `<select class="member-role" data-user-id="${escapeHtml(account.id)}" aria-label="Role for ${escapeHtml(account.name)}"><option value="staff" ${account.role === 'staff' ? 'selected' : ''}>Staff</option><option value="planner" ${account.role === 'planner' ? 'selected' : ''}>Planner</option><option value="guest" ${account.role === 'guest' ? 'selected' : ''}>Guest</option><option value="admin" ${account.role === 'admin' ? 'selected' : ''}>Admin</option></select>`}</td></tr>`).join('')}
+            </tbody></table></div>
+          </div>
+        </section>` : ''}
       <div style="margin-top:var(--sp-xl);">
         <button class="btn btn-outline" id="btn-reset-data">Reset all demo data</button>
         <button class="btn btn-outline" id="btn-logout-page" style="margin-left:var(--sp-sm);">Sign out</button>
       </div>
     </section>
   `;
-
+  $$('.member-role').forEach(select => select.addEventListener('change', () => {
+    const account = state.users.find(item => item.id === select.dataset.userId);
+    if (!account || account.email === DEMO_ADMIN.email) return;
+    account.role = select.value;
+    saveState();
+  }));
 }
 
 /* ---------- Global logout from nav ---------- */
@@ -1499,9 +1542,7 @@ function init() {
   loadState();
   setupRouter();
   setupMobileNavigation();
-  const requestedRoute = location.hash.replace('#', '') || (state.user ? 'home' : 'login');
-  currentRoute = ROUTES.includes(requestedRoute) ? guardRouteAccess(requestedRoute) : (state.user ? 'home' : 'login');
-  if (location.hash.replace('#', '') !== currentRoute) location.hash = currentRoute;
+  if (!initializePageRoute()) return;
   render();
 }
 

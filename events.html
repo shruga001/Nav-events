@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NavEvents &mdash; Events</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=EB+Garamond:ital,wght@0,300;0,400;0,500;0,600;1,300&family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="css/variables.css" />
+  <link rel="stylesheet" href="css/layout.css" />
+  <link rel="stylesheet" href="css/components.css" />
+  <link rel="stylesheet" href="css/pages.css" />
+</head>
+<body>
+  <a href="#content" class="skip-link">Skip to content</a>
+
+  <nav class="top-nav" aria-label="Main navigation">
+    <div class="nav-inner container">
+      <a href="index.html" class="nav-brand">
+        <span class="brand-mark">N</span>
+        <span class="brand-name">Nav<span class="brand-accent">Events</span></span>
+      </a>
+      <div class="nav-menu" id="nav-menu">
+        <a href="dashboard.html" class="nav-link" data-route="dashboard">Dashboard</a>
+        <a href="events.html" class="nav-link" data-route="events">Events</a>
+        <a href="guests.html" class="nav-link" data-route="guests">Guests</a>
+        <a href="vendors.html" class="nav-link" data-route="vendors">Vendors</a>
+        <a href="tasks.html" class="nav-link" data-route="tasks">Tasks</a>
+        <a href="reports.html" class="nav-link" data-route="reports">Reports</a>
+      </div>
+      <div class="nav-actions">
+        <button class="btn btn-outline btn-sm" id="btn-user" aria-haspopup="true" aria-expanded="false">
+          <span class="user-avatar" id="avatar-initial">?</span>
+          <span id="user-label" class="user-label">Sign in</span>
+        </button>
+        <button class="btn btn-primary nav-cta" id="btn-new-event" style="display:none">New Event</button>
+        <button class="nav-toggle" id="nav-toggle" aria-label="Open menu" aria-expanded="false">
+          <span class="bar"></span><span class="bar"></span><span class="bar"></span>
+        </button>
+      </div>
+    </div>
+  </nav>
+
+  <div class="user-menu" id="user-menu" hidden>
+    <div class="user-menu-card">
+      <div class="user-menu-header">
+        <span id="menu-user-name">Guest</span>
+        <span class="badge" id="menu-user-role">Guest</span>
+      </div>
+      <hr class="hairline" />
+      <a href="profile.html" class="menu-item" data-route="profile">Profile</a>
+      <a href="#" class="menu-item" id="menu-item-settings">Settings</a>
+      <div class="menu-divider"></div>
+      <button class="menu-item" id="btn-logout">Sign out</button>
+    </div>
+  </div>
+
+  <main id="content" class="page-container"></main>
+
+  <footer class="footer">
+    <div class="container footer-inner">
+      <div class="footer-brand">
+        <span class="brand-mark">N</span>
+        <span class="brand-name">Nav<span class="brand-accent">Events</span></span>
+      </div>
+      <p class="footer-copy">
+        Role-based event planning platform &bull; centralizes core records, user interactions, workflows, and status reporting.
+      </p>
+      <p class="footer-copy" style="opacity:0.6;">Built with HTML, CSS &amp; JavaScript &middot; Deployable on Vercel</p>
+    </div>
+  </footer>
+
+  <template id="tmpl-event-card">
+    <article class="card event-card" data-id="">
+      <div class="card-body">
+        <div class="card-meta">
+          <span class="badge" data-status></span>
+          <time class="caption" data-date></time>
+        </div>
+        <h3 class="card-title" data-title></h3>
+        <p class="card-excerpt" data-venue></p>
+        <div class="card-stats">
+          <span><span class="stat-label">Guests</span> <span class="stat-value" data-guests></span></span>
+          <span><span class="stat-label">Budget</span> <span class="stat-value" data-budget></span></span>
+        </div>
+        <div class="card-actions">
+          <button class="btn btn-outline btn-sm view-btn">View</button>
+        </div>
+      </div>
+    </article>
+  </template>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

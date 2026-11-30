@@ -110,9 +110,6 @@
 }
 
 .page-container section {
-  display: none;
-}
-.page-container section.active {
   display: block;
 }
 

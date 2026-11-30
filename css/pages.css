@@ -54,6 +54,14 @@
 }
 .login-footer a:hover { text-decoration: underline; }
 
+[hidden] { display: none !important; }
+.auth-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-xs); margin: var(--sp-lg) 0; padding: 4px; background: var(--color-canvas-soft); border-radius: var(--r-pill); }
+.auth-tab { border: 0; border-radius: var(--r-pill); background: transparent; padding: 10px; color: var(--color-body); font: inherit; cursor: pointer; }
+.auth-tab.active { color: #fff; background: var(--color-ink); }
+.auth-error { margin-bottom: var(--sp-base); color: var(--color-error); font-size: var(--body-sm); }
+.login-card form .field { margin-bottom: var(--sp-base); }
+.login-card .login-footer { line-height: 1.8; }
+
 /* ---------- Dashboard ---------- */
 .stat-grid {
   display: grid;
