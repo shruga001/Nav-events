@@ -16,7 +16,7 @@
 }
 .auth-page { height: 100vh; height: 100dvh; min-height: 0; overflow: hidden; background: #17222b; }
 .auth-page .top-nav, .auth-page .footer, .auth-page .user-menu { display: none !important; }
-.auth-page .page-container { position: fixed; inset: 0; width: 100%; max-width: none; height: 100vh; height: 100dvh; padding: 0; overflow: hidden; }
+.auth-page .page-container { position: fixed; z-index: 1; inset: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: minmax(0, 1fr); width: 100%; max-width: none; height: 100vh; height: 100dvh; padding: 0; overflow: hidden; }
 .auth-page .page-container > section { margin: 0; }
 .auth-visual {
   position: relative;
