@@ -6,6 +6,7 @@
 
 const STORAGE_KEY = 'navevents_data';
 const ROUTES = ['home', 'dashboard', 'events', 'guests', 'vendors', 'tasks', 'reports', 'profile', 'login'];
+const ROLES = ['admin', 'intern', 'junior_volunteer', 'senior_volunteer'];
 const DEMO_USERS = [
   { id: 'usr-demo-admin', name: 'Alex Rivera', email: 'admin@navevents.demo', passwordHash: '3eb3fe66b31e3b4d10fa70b5cad49c7112294af6ae4e476a1c405155d45aa121', role: 'admin', avatar: 'AR' },
   { id: 'usr-demo-intern', name: 'Ivy Chen', email: 'intern@navevents.demo', passwordHash: '207f9b2933fd906c2f438ef0cb1de9b002eae3a829a0a0f878b272a1e11c34a6', role: 'intern', avatar: 'IC' },
@@ -122,8 +123,19 @@ function loadState() {
         guests: Array.isArray(parsed.guests) ? parsed.guests : SEED_DATA.guests,
         vendors: Array.isArray(parsed.vendors) ? parsed.vendors : SEED_DATA.vendors,
         tasks: Array.isArray(parsed.tasks) ? parsed.tasks : SEED_DATA.tasks,
-        user: parsed.user && typeof parsed.user === 'object' ? parsed.user : null,
+        user: null,
       };
+      // Derive the active user's role from the account record instead of trusting a
+      // separately stored session object that can be edited in developer tools.
+      const savedSession = parsed.user && typeof parsed.user === 'object' ? parsed.user : null;
+      const activeAccount = savedSession && state.users.find(account => account.id === savedSession.id && account.email === savedSession.email);
+      state.user = activeAccount ? {
+        id: activeAccount.id,
+        name: activeAccount.name,
+        email: activeAccount.email,
+        role: activeAccount.role,
+        avatar: activeAccount.avatar,
+      } : null;
       return;
     }
   } catch (e) {
@@ -137,8 +149,20 @@ function loadState() {
 function mergeDemoUsers(savedUsers) {
   const accounts = new Map(DEMO_USERS.map(account => [account.email.toLowerCase(), account]));
   savedUsers.forEach(account => {
-    if (!account || typeof account.email !== 'string' || account.email.toLowerCase() === DEMO_ADMIN.email) return;
-    accounts.set(account.email.toLowerCase(), account);
+    if (!account || typeof account.email !== 'string' || typeof account.passwordHash !== 'string') return;
+    const email = account.email.trim().slice(0, 254).toLowerCase();
+    if (!email.includes('@') || email === DEMO_ADMIN.email || !/^[a-f0-9]{64}$/i.test(account.passwordHash)) return;
+    const name = typeof account.name === 'string' ? account.name.trim().slice(0, 100) : '';
+    if (!name) return;
+    const id = typeof account.id === 'string' && /^[a-z0-9_-]{1,100}$/i.test(account.id) ? account.id : `usr-${crypto.randomUUID()}`;
+    const role = ROLES.includes(account.role) ? account.role : 'intern';
+    const passwordSalt = typeof account.passwordSalt === 'string' && /^[a-f0-9]{32}$/i.test(account.passwordSalt) ? account.passwordSalt : undefined;
+    const normalized = {
+      id, name, email, passwordHash: account.passwordHash.toLowerCase(), role,
+      avatar: name.split(/\s+/).map(part => part[0]).join('').slice(0, 2).toUpperCase(),
+      ...(passwordSalt ? { passwordSalt } : {}),
+    };
+    accounts.set(email, normalized);
   });
   accounts.set(DEMO_ADMIN.email, DEMO_ADMIN);
   return Array.from(accounts.values());
@@ -173,10 +197,26 @@ function fmtMoney(n) {
   return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 0 }).format(Number(n) || 0);
 }
 
-async function hashPassword(password) {
+async function legacyPasswordHash(password) {
   const bytes = new TextEncoder().encode(password);
   const digest = await crypto.subtle.digest('SHA-256', bytes);
   return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
+async function hashPassword(password, salt = crypto.getRandomValues(new Uint8Array(16))) {
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: 310000 }, key, 256);
+  const hash = Array.from(new Uint8Array(bits), byte => byte.toString(16).padStart(2, '0')).join('');
+  return { salt: Array.from(salt, byte => byte.toString(16).padStart(2, '0')).join(''), hash };
+}
+
+async function verifyPassword(account, password) {
+  if (account.passwordSalt && /^[a-f0-9]{32}$/i.test(account.passwordSalt)) {
+    const salt = new Uint8Array(account.passwordSalt.match(/.{2}/g).map(byte => parseInt(byte, 16)));
+    return (await hashPassword(password, salt)).hash === account.passwordHash;
+  }
+  // Existing demo accounts use a legacy hash and are upgraded after a valid sign in.
+  return account.passwordHash === await legacyPasswordHash(password);
 }
 
 function escapeHtml(text) {
@@ -186,7 +226,9 @@ function escapeHtml(text) {
 }
 
 function statusBadgeClass(status) {
-  return `badge badge--${(status || 'draft').toLowerCase()}`;
+  const allowed = ['draft', 'pending', 'confirmed', 'completed', 'cancelled', ...ROLES];
+  const normalized = typeof status === 'string' ? status.toLowerCase() : 'draft';
+  return `badge badge--${allowed.includes(normalized) ? normalized : 'draft'}`;
 }
 
 function roleLabel(role) {
@@ -195,7 +237,7 @@ function roleLabel(role) {
     intern: 'Intern',
     junior_volunteer: 'Junior Volunteer',
     senior_volunteer: 'Senior Volunteer',
-  })[role] || String(role || '').replace(/_/g, ' ').replace(/\b\w/g, letter => letter.toUpperCase());
+  })[role] || 'Team member';
 }
 
 /* ---------------- Navigation / Routing ---------------- */
@@ -414,12 +456,12 @@ function renderLogin(container) {
         <div class="auth-tabs" role="tablist" aria-label="Choose sign in or sign up"><span class="auth-tab-indicator"></span><button class="auth-tab active" type="button" role="tab" aria-selected="true" data-auth-mode="signin">Sign in</button><button class="auth-tab" type="button" role="tab" aria-selected="false" data-auth-mode="signup">Create account</button></div>
         <p class="auth-error" id="auth-error" role="alert" hidden></p>
         <form id="login-form">
-          <div class="field signup-only" hidden><label for="login-name">Your name</label><input id="login-name" placeholder="How should we call you?" autocomplete="name" /></div>
+          <div class="field signup-only" hidden><label for="login-name">Your name</label><input id="login-name" maxlength="100" placeholder="How should we call you?" autocomplete="name" /></div>
           <div class="field">
             <label for="login-email">Email address</label>
-            <input type="email" id="login-email" placeholder="you@company.com" autocomplete="email" required />
+            <input type="email" id="login-email" maxlength="254" placeholder="you@company.com" autocomplete="email" required />
           </div>
-          <div class="field"><label for="login-password">Password</label><input type="password" id="login-password" placeholder="At least 8 characters" autocomplete="current-password" required minlength="8" /></div>
+          <div class="field"><label for="login-password">Password</label><input type="password" id="login-password" placeholder="Your password" autocomplete="current-password" required minlength="8" maxlength="128" /></div>
           <button class="btn btn-primary btn-block auth-submit" id="btn-login" type="submit"><span>Sign in</span><span aria-hidden="true">↗</span></button>
         </form>
         <div class="login-footer"><details class="demo-credentials"><summary>Explore with a demo account</summary><ul><li><span>Admin</span><code>admin@navevents.demo · Admin123!</code></li><li><span>Intern</span><code>intern@navevents.demo · Intern123!</code></li><li><span>Junior volunteer</span><code>junior@navevents.demo · Junior123!</code></li><li><span>Senior volunteer</span><code>senior@navevents.demo · Senior123!</code></li></ul></details><p>Accounts on this demo are saved in this browser.</p></div>
@@ -441,6 +483,9 @@ function renderLogin(container) {
     $('.signup-only').hidden = mode !== 'signup';
     $('#login-name').required = mode === 'signup';
     $('#login-password').autocomplete = mode === 'signup' ? 'new-password' : 'current-password';
+    $('#login-password').minLength = mode === 'signup' ? 12 : 8;
+    $('#login-password').maxLength = 128;
+    $('#login-password').placeholder = mode === 'signup' ? 'At least 12 characters' : 'Your password';
     $('#btn-login').querySelector('span').textContent = mode === 'signup' ? 'Join the team' : 'Sign in';
     $('#auth-error').hidden = true;
   }));
@@ -448,7 +493,6 @@ function renderLogin(container) {
     event.preventDefault();
     const email = $('#login-email').value.trim().toLowerCase();
     const password = $('#login-password').value;
-    const passwordHash = await hashPassword(password);
     const error = $('#auth-error');
     if (mode === 'signup') {
       if (state.users.some(account => account.email.toLowerCase() === email)) {
@@ -457,15 +501,21 @@ function renderLogin(container) {
         return;
       }
       const name = $('#login-name').value.trim();
-      const account = { id: `usr-${Date.now()}`, name, email, passwordHash, role: 'intern', avatar: name.split(/\s+/).map(part => part[0]).join('').slice(0, 2).toUpperCase() };
+      const credentials = await hashPassword(password);
+      const account = { id: `usr-${crypto.randomUUID()}`, name, email, passwordSalt: credentials.salt, passwordHash: credentials.hash, role: 'intern', avatar: name.split(/\s+/).map(part => part[0]).join('').slice(0, 2).toUpperCase() };
       state.users.push(account);
       state.user = { id: account.id, name: account.name, email: account.email, role: account.role, avatar: account.avatar };
     } else {
-      const account = state.users.find(item => item.email.toLowerCase() === email && item.passwordHash === passwordHash);
-      if (!account) {
+      const account = state.users.find(item => item.email.toLowerCase() === email);
+      if (!account || !(await verifyPassword(account, password))) {
         error.textContent = 'Email or password is incorrect.';
         error.hidden = false;
         return;
+      }
+      if (!account.passwordSalt) {
+        const credentials = await hashPassword(password);
+        account.passwordSalt = credentials.salt;
+        account.passwordHash = credentials.hash;
       }
       state.user = { id: account.id, name: account.name, email: account.email, role: account.role, avatar: account.avatar };
     }
@@ -588,7 +638,7 @@ function renderDashboard(container) {
   const upcomingList = $('#dash-upcoming');
   upcomingList.innerHTML = upcomingEvents.map(ev => `
     <div class="upcoming-item" style="cursor:default;">
-      <div class="avatar">${ev.title.charAt(0)}</div>
+      <div class="avatar">${escapeHtml(ev.title.charAt(0))}</div>
       <div class="info">
         <h4>${escapeHtml(ev.title)}</h4>
         <p>${fmtDate(ev.date)} &middot; ${escapeHtml(ev.status)}</p>
@@ -694,8 +744,8 @@ function renderHome(container) {
     .sort((a, b) => new Date(a.date) - new Date(b.date))
     .slice(0, 4);
   upcoming.innerHTML = upcomingEvents.map(ev => `
-    <div class="upcoming-item" data-route="events" data-id="${ev.id}" style="cursor:pointer;">
-      <div class="avatar">${ev.title.charAt(0)}</div>
+    <div class="upcoming-item" data-route="events" data-id="${escapeHtml(ev.id)}" style="cursor:pointer;">
+      <div class="avatar">${escapeHtml(ev.title.charAt(0))}</div>
       <div class="info">
         <h4>${escapeHtml(ev.title)}</h4>
         <p>${fmtDate(ev.date)} &middot; ${escapeHtml(ev.venue)}</p>
@@ -713,7 +763,7 @@ function renderHome(container) {
     const ev = state.events.find(e => e.id === g.eventId);
     return `
       <div class="upcoming-item" style="cursor:default;">
-        <div class="avatar">${g.name.charAt(0)}</div>
+        <div class="avatar">${escapeHtml(g.name.charAt(0))}</div>
         <div class="info">
           <h4>${escapeHtml(g.name)}</h4>
           <p>${escapeHtml(g.rsvp)} &middot; ${ev ? escapeHtml(ev.title) : '—'}</p>
@@ -853,7 +903,7 @@ function renderEventCard(ev) {
   const user = state.user;
   const canManage = canManageEvents(user);
   return `
-    <article class="card event-card" data-id="${ev.id}">
+    <article class="card event-card" data-id="${escapeHtml(ev.id)}">
       <div class="card-body">
         <div class="card-meta" style="display:flex;gap:var(--sp-sm);align-items:center;flex-wrap:wrap;margin-bottom:var(--sp-md);">
           <span class="badge ${statusBadgeClass(ev.status)}">${escapeHtml(ev.status)}</span>
@@ -862,7 +912,7 @@ function renderEventCard(ev) {
         <h3 class="card-title">${escapeHtml(ev.title)}</h3>
         <p class="card-excerpt">${escapeHtml(ev.venue)}</p>
         <div class="card-stats">
-          <span><span class="stat-label">Guests</span> <span class="stat-value">${ev.guests}</span></span>
+          <span><span class="stat-label">Guests</span> <span class="stat-value">${escapeHtml(ev.guests)}</span></span>
           <span><span class="stat-label">Budget</span> <span class="stat-value">${fmtMoney(ev.budget)}</span></span>
         </div>
         <div class="card-actions" style="margin-top:var(--sp-lg);display:flex;gap:var(--sp-xs);">
@@ -906,15 +956,15 @@ function openEventModal(id) {
           </div>
           <div class="field">
             <label>Date</label>
-            <input type="date" id="ev-date" value="${existing ? existing.date : ''}" ${readOnly ? 'readonly' : ''} required />
+            <input type="date" id="ev-date" value="${escapeHtml(existing ? existing.date : '')}" ${readOnly ? 'readonly' : ''} required />
           </div>
           <div class="field">
             <label>Expected guests</label>
-            <input type="number" id="ev-guests" value="${existing ? existing.guests : ''}" ${readOnly ? 'readonly' : ''} min="0" required />
+            <input type="number" id="ev-guests" value="${escapeHtml(existing ? existing.guests : '')}" ${readOnly ? 'readonly' : ''} min="0" required />
           </div>
           <div class="field">
             <label>Budget (USD)</label>
-            <input type="number" id="ev-budget" value="${existing ? existing.budget : ''}" ${readOnly ? 'readonly' : ''} min="0" step="100" required />
+            <input type="number" id="ev-budget" value="${escapeHtml(existing ? existing.budget : '')}" ${readOnly ? 'readonly' : ''} min="0" step="100" required />
           </div>
           <div class="field">
             <label>Status</label>
@@ -1044,7 +1094,7 @@ function renderGuests(container) {
         <tr>
           <td>
             <div style="display:flex;align-items:center;gap:var(--sp-sm);">
-              <div class="avatar">${g.name.charAt(0)}</div>
+              <div class="avatar">${escapeHtml(g.name.charAt(0))}</div>
               <div><div style="font-weight:var(--fw-medium);color:var(--color-ink);">${escapeHtml(g.name)}</div></div>
             </div>
           </td>
@@ -1053,7 +1103,7 @@ function renderGuests(container) {
           <td><span class="badge ${statusBadgeClass(g.rsvp)}">${escapeHtml(g.rsvp)}</span></td>
           <td>${g.plusOne ? 'Yes' : 'No'}</td>
           <td style="display:flex;gap:var(--sp-xs);">
-            ${canManage ? `<button class="btn btn-outline btn-sm edit-guest" data-id="${g.id}">Edit</button>` : ''}
+            ${canManage ? `<button class="btn btn-outline btn-sm edit-guest" data-id="${escapeHtml(g.id)}">Edit</button>` : ''}
           </td>
         </tr>
       `;
@@ -1078,7 +1128,7 @@ function openGuestModal(id) {
   const existing = state.guests.find(g => g.id === id);
   if (!existing || !getVisibleEvents().some(event => event.id === existing.eventId)) return;
 
-  const eventOptions = getVisibleEvents().map(ev => `<option value="${ev.id}" ${existing.eventId === ev.id ? 'selected' : ''}>${escapeHtml(ev.title)}</option>`).join('');
+  const eventOptions = getVisibleEvents().map(ev => `<option value="${escapeHtml(ev.id)}" ${existing.eventId === ev.id ? 'selected' : ''}>${escapeHtml(ev.title)}</option>`).join('');
 
   const modal = document.createElement('div');
   modal.className = 'modal-overlay';
@@ -1195,7 +1245,7 @@ function renderVendors(container) {
           <td>${ev ? escapeHtml(ev.title) : '—'}</td>
           <td><span class="badge ${statusBadgeClass(v.status)}">${escapeHtml(v.status)}</span></td>
           <td style="display:flex;gap:var(--sp-xs);">
-            ${canManage ? `<button class="btn btn-outline btn-sm edit-vendor" data-id="${v.id}">Edit</button>` : ''}
+            ${canManage ? `<button class="btn btn-outline btn-sm edit-vendor" data-id="${escapeHtml(v.id)}">Edit</button>` : ''}
           </td>
         </tr>
       `;
@@ -1213,7 +1263,7 @@ function openVendorModal(id) {
   if (!canManageVendors()) return;
   const existing = state.vendors.find(v => v.id === id);
   if (!existing || !getVisibleEvents().some(event => event.id === existing.eventId)) return;
-  const eventOptions = getVisibleEvents().map(ev => `<option value="${ev.id}" ${existing.eventId === ev.id ? 'selected' : ''}>${escapeHtml(ev.title)}</option>`).join('');
+  const eventOptions = getVisibleEvents().map(ev => `<option value="${escapeHtml(ev.id)}" ${existing.eventId === ev.id ? 'selected' : ''}>${escapeHtml(ev.title)}</option>`).join('');
   const modal = document.createElement('div');
   modal.className = 'modal-overlay';
   modal.innerHTML = `
@@ -1365,7 +1415,7 @@ function renderTasks(container) {
     const ev = state.events.find(e => e.id === t.eventId);
     const done = t.status === 'completed';
     return `
-      <div class="task-item ${done ? 'completed' : ''}" data-id="${t.id}">
+      <div class="task-item ${done ? 'completed' : ''}" data-id="${escapeHtml(t.id)}">
         <div class="task-checkbox" aria-label="Toggle task completion" role="checkbox" aria-checked="${done}" tabindex="0"></div>
         <div class="info" style="flex:1;">
           <h4>${escapeHtml(t.title)}</h4>
@@ -1385,7 +1435,7 @@ function openTaskModal(id) {
   const events = getVisibleEvents();
   if (existing && !events.some(event => event.id === existing.eventId)) return;
   if (!events.length) return;
-  const eventOptions = events.map(ev => `<option value="${ev.id}" ${existing && existing.eventId === ev.id ? 'selected' : ''}>${escapeHtml(ev.title)}</option>`).join('');
+  const eventOptions = events.map(ev => `<option value="${escapeHtml(ev.id)}" ${existing && existing.eventId === ev.id ? 'selected' : ''}>${escapeHtml(ev.title)}</option>`).join('');
   const statusOptions = ['draft', 'pending', 'completed'].map(s => `<option value="${s}" ${existing && existing.status === s ? 'selected' : ''}>${s.charAt(0).toUpperCase() + s.slice(1)}</option>`).join('');
 
   const modal = document.createElement('div');
@@ -1412,7 +1462,7 @@ function openTaskModal(id) {
           </div>
           <div class="field">
             <label>Due date</label>
-            <input type="date" id="tsk-due" value="${existing ? existing.due : ''}" />
+            <input type="date" id="tsk-due" value="${escapeHtml(existing ? existing.due : '')}" />
           </div>
           <div class="field">
             <label>Status</label>
@@ -1544,7 +1594,7 @@ function renderProfile(container) {
       <div class="grid grid-cols-2">
         <div class="card card-compact">
           <div class="card-body" style="text-align:center;">
-            <div class="avatar" style="width:80px;height:80px;font-size:32px;margin:0 auto var(--sp-lg);">${user.avatar}</div>
+            <div class="avatar" style="width:80px;height:80px;font-size:32px;margin:0 auto var(--sp-lg);">${escapeHtml(user.avatar)}</div>
             <h2>${escapeHtml(user.name)}</h2>
             <p class="caption" style="color:var(--color-body);">${escapeHtml(user.email)}</p>
             <span class="badge ${statusBadgeClass(user.role)}" style="margin-top:var(--sp-md);display:inline-block;">${roleLabel(user.role)}</span>
@@ -1579,7 +1629,7 @@ function renderProfile(container) {
   `;
   $$('.member-role').forEach(select => select.addEventListener('change', () => {
     const account = state.users.find(item => item.id === select.dataset.userId);
-    if (!account || account.email === DEMO_ADMIN.email) return;
+    if (state.user?.role !== 'admin' || !account || account.email === DEMO_ADMIN.email || !ROLES.includes(select.value)) return;
     account.role = select.value;
     saveState();
   }));
