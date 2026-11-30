@@ -1,17 +1,23 @@
 /* ==========================================================================
-   NavEvents — Role-based Event Planning Platform
+   Momentra — Role-based Event Planning Platform
    Single-file vanilla JS app (HTML/CSS/JS only, deployable on Vercel).
    Persists data to localStorage. Client-side routing via hash fragments.
    ========================================================================== */
 
 const STORAGE_KEY = 'navevents_data';
 const ROUTES = ['home', 'dashboard', 'events', 'guests', 'vendors', 'tasks', 'reports', 'profile', 'login'];
-const DEMO_ADMIN = { id: 'usr-demo-admin', name: 'Alex Rivera', email: 'admin@navevents.demo', passwordHash: '3eb3fe66b31e3b4d10fa70b5cad49c7112294af6ae4e476a1c405155d45aa121', role: 'admin', avatar: 'AR' };
+const DEMO_USERS = [
+  { id: 'usr-demo-admin', name: 'Alex Rivera', email: 'admin@navevents.demo', passwordHash: '3eb3fe66b31e3b4d10fa70b5cad49c7112294af6ae4e476a1c405155d45aa121', role: 'admin', avatar: 'AR' },
+  { id: 'usr-demo-intern', name: 'Ivy Chen', email: 'intern@navevents.demo', passwordHash: '207f9b2933fd906c2f438ef0cb1de9b002eae3a829a0a0f878b272a1e11c34a6', role: 'intern', avatar: 'IC' },
+  { id: 'usr-demo-junior', name: 'Jordan Lee', email: 'junior@navevents.demo', passwordHash: '198d5f9c864500c06e7b6f07ac418d56207ba9690ffb01a922068511b097e036', role: 'junior_volunteer', avatar: 'JL' },
+  { id: 'usr-demo-senior', name: 'Sam Rivera', email: 'senior@navevents.demo', passwordHash: 'd79b645a2a98134791b7d095f61aaae4c2c70e232f42fb345d081677b2b4f0b8', role: 'senior_volunteer', avatar: 'SR' },
+];
+const DEMO_ADMIN = DEMO_USERS[0];
 
 /* ---------------- Default seed data ---------------- */
 const SEED_DATA = {
   user: null,
-  users: [DEMO_ADMIN],
+  users: DEMO_USERS,
   events: [
     {
       id: 'evt-101',
@@ -86,7 +92,12 @@ let state = {
 
 let currentRoute = 'login';
 
-const canManageRecords = (user = state.user) => Boolean(user && ['admin', 'planner'].includes(user.role));
+const hasRole = (roles, user = state.user) => Boolean(user && roles.includes(user.role));
+const canManageEvents = (user = state.user) => hasRole(['admin', 'senior_volunteer'], user);
+const canManageGuests = (user = state.user) => hasRole(['admin', 'junior_volunteer', 'senior_volunteer'], user);
+const canManageVendors = (user = state.user) => hasRole(['admin', 'senior_volunteer'], user);
+const canManageTasks = (user = state.user) => hasRole(['admin', 'junior_volunteer', 'senior_volunteer'], user);
+const canViewReports = (user = state.user) => hasRole(['admin', 'senior_volunteer'], user);
 const pageHref = (route) => route === 'home' ? 'index.html' : `${route}.html`;
 
 function getVisibleEvents() {
@@ -106,7 +117,7 @@ function loadState() {
       state = {
         ...SEED_DATA,
         ...parsed,
-        users: Array.isArray(parsed.users) && parsed.users.length ? parsed.users : [DEMO_ADMIN],
+        users: Array.isArray(parsed.users) ? mergeDemoUsers(parsed.users) : [...DEMO_USERS],
         events: Array.isArray(parsed.events) ? parsed.events : SEED_DATA.events,
         guests: Array.isArray(parsed.guests) ? parsed.guests : SEED_DATA.guests,
         vendors: Array.isArray(parsed.vendors) ? parsed.vendors : SEED_DATA.vendors,
@@ -123,12 +134,22 @@ function loadState() {
   saveState();
 }
 
+function mergeDemoUsers(savedUsers) {
+  const accounts = new Map(DEMO_USERS.map(account => [account.email.toLowerCase(), account]));
+  savedUsers.forEach(account => {
+    if (!account || typeof account.email !== 'string' || account.email.toLowerCase() === DEMO_ADMIN.email) return;
+    accounts.set(account.email.toLowerCase(), account);
+  });
+  accounts.set(DEMO_ADMIN.email, DEMO_ADMIN);
+  return Array.from(accounts.values());
+}
+
 function saveState() {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
     return true;
   } catch (e) {
-    console.warn('Unable to save NavEvents data in this browser', e);
+    console.warn('Unable to save Momentra data in this browser', e);
     return false;
   }
 }
@@ -168,6 +189,15 @@ function statusBadgeClass(status) {
   return `badge badge--${(status || 'draft').toLowerCase()}`;
 }
 
+function roleLabel(role) {
+  return ({
+    admin: 'Admin',
+    intern: 'Intern',
+    junior_volunteer: 'Junior Volunteer',
+    senior_volunteer: 'Senior Volunteer',
+  })[role] || String(role || '').replace(/_/g, ' ').replace(/\b\w/g, letter => letter.toUpperCase());
+}
+
 /* ---------------- Navigation / Routing ---------------- */
 function navigate(route) {
   if (!ROUTES.includes(route)) route = 'home';
@@ -200,7 +230,7 @@ function initializePageRoute() {
 function guardRouteAccess(route) {
   if (route === 'login') return 'login';
   if (!state.user) return 'login';
-  if (route === 'reports' && !canManageRecords()) return 'dashboard';
+  if (route === 'reports' && !canViewReports()) return 'dashboard';
   if (state.user.role === 'guest' && ['guests', 'vendors', 'tasks'].includes(route)) return 'events';
   return route;
 }
@@ -234,16 +264,16 @@ function updateAuthUI() {
 
   // role-based nav visibility
   const isAdmin = user.role === 'admin';
-  const isPlanner = user.role === 'planner';
+  const canPlan = canManageEvents(user);
 
   $$('[data-role="admin-only"]').forEach(el => (el.style.display = isAdmin ? '' : 'none'));
-  $$('[data-role="planner-plus"]').forEach(el => (el.style.display = (isAdmin || isPlanner) ? '' : 'none'));
+  $$('[data-role="planner-plus"]').forEach(el => (el.style.display = canPlan ? '' : 'none'));
 
   navLinks.forEach(link => {
     const r = link.getAttribute('data-route');
     link.classList.toggle('active', r === currentRoute);
-    // staff cannot access reports
-    if (r === 'reports' && !canManageRecords(user)) link.style.display = 'none';
+    // Reports are reserved for admins and senior volunteers.
+    if (r === 'reports' && !canViewReports(user)) link.style.display = 'none';
     else link.style.display = '';
   });
 
@@ -251,11 +281,11 @@ function updateAuthUI() {
     avatar.textContent = user.avatar || '?';
     userLabel.textContent = user.name;
     btnUser.setAttribute('aria-expanded', 'false');
-    btnNew.style.display = (isAdmin || isPlanner) ? 'inline-flex' : 'none';
-    btnNew.disabled = !(isAdmin || isPlanner);
+    btnNew.style.display = canManageEvents(user) ? 'inline-flex' : 'none';
+    btnNew.disabled = !canManageEvents(user);
     if (menuUserName) menuUserName.textContent = user.name;
     if (menuRole) {
-      menuRole.textContent = user.role.charAt(0).toUpperCase() + user.role.slice(1);
+      menuRole.textContent = roleLabel(user.role);
       menuRole.className = 'badge ' + statusBadgeClass(user.role);
     }
     if (menuSettings) menuSettings.style.display = isAdmin ? '' : 'none';
@@ -326,9 +356,11 @@ function render() {
 
   const user = state.user;
   if (!user) {
+    document.body.classList.add('auth-page');
     renderLogin(container);
     return;
   }
+  document.body.classList.remove('auth-page');
 
   switch (currentRoute) {
     case 'home':
@@ -362,27 +394,36 @@ function render() {
 
 /* ---------- Login ---------- */
 function renderLogin(container) {
+  document.body.classList.add('auth-page');
   container.innerHTML = `
     <section class="login-page">
-      <div class="login-card">
-        <a href="#" class="nav-brand" data-route="home">
-          <span class="brand-mark">N</span>
-          <span class="brand-name">Nav<span class="brand-accent">Events</span></span>
-        </a>
-        <h2>Welcome back</h2>
-        <div class="auth-tabs"><button class="auth-tab active" type="button" data-auth-mode="signin">Sign in</button><button class="auth-tab" type="button" data-auth-mode="signup">Sign up</button></div>
+      <aside class="auth-visual" aria-label="Momentra event planning">
+        <a class="auth-wordmark" href="/index.html"><span class="brand-mark">M</span> Momentra</a>
+        <div class="auth-visual-copy"><span class="auth-eyebrow">MAKE ROOM FOR WHAT MATTERS</span><h1>Great events<br />start with a<br /><em>little wonder.</em></h1><p>Bring your people, plans, and possibilities together in one thoughtful space.</p></div>
+        <div class="auth-glass-card glass-card-one"><span class="glass-card-label">NEXT GATHERING</span><strong>Spring launch</strong><span>Design the moment · 14 Feb</span></div>
+        <div class="auth-glass-card glass-card-two"><span class="glass-dot"></span><span>Every detail, in good hands</span></div>
+        <span class="auth-orb auth-orb-one"></span><span class="auth-orb auth-orb-two"></span>
+        <div class="auth-visual-foot"><span>PLAN WITH INTENTION</span><span>01 / 04</span></div>
+      </aside>
+      <div class="auth-panel">
+        <div class="login-card" id="auth-card">
+        <a href="/index.html" class="auth-mobile-brand"><span class="brand-mark">M</span><span>Momentra</span></a>
+        <span class="auth-eyebrow auth-panel-eyebrow">YOUR EVENT SPACE</span>
+        <h2 id="auth-heading">Welcome back</h2>
+        <p class="auth-description" id="auth-description">Sign in to pick up where your plans left off.</p>
+        <div class="auth-tabs" role="tablist" aria-label="Choose sign in or sign up"><span class="auth-tab-indicator"></span><button class="auth-tab active" type="button" role="tab" aria-selected="true" data-auth-mode="signin">Sign in</button><button class="auth-tab" type="button" role="tab" aria-selected="false" data-auth-mode="signup">Create account</button></div>
         <p class="auth-error" id="auth-error" role="alert" hidden></p>
         <form id="login-form">
-          <div class="field signup-only" hidden><label for="login-name">Name</label><input id="login-name" autocomplete="name" /></div>
+          <div class="field signup-only" hidden><label for="login-name">Your name</label><input id="login-name" placeholder="How should we call you?" autocomplete="name" /></div>
           <div class="field">
             <label for="login-email">Email address</label>
             <input type="email" id="login-email" placeholder="you@company.com" autocomplete="email" required />
           </div>
-          <div class="field"><label for="login-password">Password</label><input type="password" id="login-password" autocomplete="current-password" required minlength="8" /></div>
-          <button class="btn btn-primary btn-block" id="btn-login" type="submit">Sign in</button>
+          <div class="field"><label for="login-password">Password</label><input type="password" id="login-password" placeholder="At least 8 characters" autocomplete="current-password" required minlength="8" /></div>
+          <button class="btn btn-primary btn-block auth-submit" id="btn-login" type="submit"><span>Sign in</span><span aria-hidden="true">↗</span></button>
         </form>
-        <div class="login-footer">
-          Demo admin: <strong>admin@navevents.demo</strong> / <strong>Admin123!</strong><br />Demo account data is stored in this browser only.
+        <div class="login-footer"><details class="demo-credentials"><summary>Explore with a demo account</summary><ul><li><span>Admin</span><code>admin@navevents.demo · Admin123!</code></li><li><span>Intern</span><code>intern@navevents.demo · Intern123!</code></li><li><span>Junior volunteer</span><code>junior@navevents.demo · Junior123!</code></li><li><span>Senior volunteer</span><code>senior@navevents.demo · Senior123!</code></li></ul></details><p>Accounts on this demo are saved in this browser.</p></div>
+        <div class="auth-legal">By continuing, you agree to make every gathering a little more memorable.</div>
         </div>
       </div>
     </section>
@@ -390,11 +431,17 @@ function renderLogin(container) {
   let mode = 'signin';
   $$('[data-auth-mode]').forEach(tab => tab.addEventListener('click', () => {
     mode = tab.dataset.authMode;
-    $$('[data-auth-mode]').forEach(item => item.classList.toggle('active', item === tab));
+    $$('[data-auth-mode]').forEach(item => {
+      item.classList.toggle('active', item === tab);
+      item.setAttribute('aria-selected', String(item === tab));
+    });
+    $('#auth-card').classList.toggle('mode-signup', mode === 'signup');
+    $('#auth-heading').textContent = mode === 'signup' ? 'Let’s make something memorable' : 'Welcome back';
+    $('#auth-description').textContent = mode === 'signup' ? 'Create your space and join the planning team.' : 'Sign in to pick up where your plans left off.';
     $('.signup-only').hidden = mode !== 'signup';
     $('#login-name').required = mode === 'signup';
     $('#login-password').autocomplete = mode === 'signup' ? 'new-password' : 'current-password';
-    $('#btn-login').textContent = mode === 'signup' ? 'Create team account' : 'Sign in';
+    $('#btn-login').querySelector('span').textContent = mode === 'signup' ? 'Join the team' : 'Sign in';
     $('#auth-error').hidden = true;
   }));
   $('#login-form').addEventListener('submit', async (event) => {
@@ -410,7 +457,7 @@ function renderLogin(container) {
         return;
       }
       const name = $('#login-name').value.trim();
-      const account = { id: `usr-${Date.now()}`, name, email, passwordHash, role: 'staff', avatar: name.split(/\s+/).map(part => part[0]).join('').slice(0, 2).toUpperCase() };
+      const account = { id: `usr-${Date.now()}`, name, email, passwordHash, role: 'intern', avatar: name.split(/\s+/).map(part => part[0]).join('').slice(0, 2).toUpperCase() };
       state.users.push(account);
       state.user = { id: account.id, name: account.name, email: account.email, role: account.role, avatar: account.avatar };
     } else {
@@ -490,7 +537,7 @@ function renderDashboard(container) {
           <div class="card-body">
             <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:var(--sp-md);">
               <h3 class="card-title">Upcoming events</h3>
-              ${canManageRecords(user)
+              ${canManageEvents(user)
                 ? `<button class="btn btn-outline btn-sm" id="dash-new-event">New Event</button>`
                 : ''}
             </div>
@@ -501,7 +548,7 @@ function renderDashboard(container) {
           <div class="card-body">
             <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:var(--sp-md);">
               <h3 class="card-title">Open tasks</h3>
-              ${canManageRecords(user)
+              ${canManageTasks(user)
                 ? `<button class="btn btn-outline btn-sm" id="dash-new-task">New Task</button>`
                 : ''}
             </div>
@@ -593,14 +640,14 @@ function renderHome(container) {
   container.innerHTML = `
     <section>
       <div class="page-head">
-        <span class="kicker">NavEvents</span>
+        <span class="kicker">Momentra</span>
         <h1>Event planning, centralized.</h1>
         <p>A role-based platform for managing core records, user interactions, workflows, and status reporting across every event.</p>
       </div>
       <div class="toolbar">
         <div></div>
         <div>
-          ${canManageRecords()
+          ${canManageEvents()
             ? `<button class="btn btn-primary" id="btn-home-new">New Event</button>`
             : ``}
         </div>
@@ -712,7 +759,7 @@ function renderHome(container) {
 /* ---------- Events ---------- */
 function renderEvents(container) {
   const user = state.user;
-  const canManage = canManageRecords(user);
+  const canManage = canManageEvents(user);
   const visibleEvents = getVisibleEvents();
 
   const statuses = ['All', 'confirmed', 'pending', 'draft', 'completed', 'cancelled'];
@@ -804,7 +851,7 @@ function renderEvents(container) {
 
 function renderEventCard(ev) {
   const user = state.user;
-  const canManage = canManageRecords(user);
+  const canManage = canManageEvents(user);
   return `
     <article class="card event-card" data-id="${ev.id}">
       <div class="card-body">
@@ -832,12 +879,12 @@ function openEventModal(id) {
   const existing = id ? state.events.find(ev => ev.id === id) : null;
   if (id && (!existing || !getVisibleEvents().some(event => event.id === id))) return;
   const isEdit = !!existing;
-  if (!isEdit && !canManageRecords()) return;
+  if (!isEdit && !canManageEvents()) return;
 
   const statusOptions = ['confirmed', 'pending', 'draft', 'completed', 'cancelled']
     .map(s => `<option value="${s}" ${existing && existing.status === s ? 'selected' : ''}>${s.charAt(0).toUpperCase() + s.slice(1)}</option>`).join('');
 
-  const readOnly = Boolean(existing && !canManageRecords());
+  const readOnly = Boolean(existing && !canManageEvents());
 
   const modal = document.createElement('div');
   modal.className = 'modal-overlay';
@@ -937,7 +984,7 @@ function openEventModal(id) {
 /* ---------- Guests ---------- */
 function renderGuests(container) {
   const user = state.user;
-  const canManage = canManageRecords(user);
+  const canManage = canManageGuests(user);
   const visibleEventIds = new Set(getVisibleEvents().map(event => event.id));
   const visibleGuests = state.guests.filter(guest => visibleEventIds.has(guest.eventId));
 
@@ -1027,7 +1074,7 @@ function renderGuests(container) {
 }
 
 function openGuestModal(id) {
-  if (!canManageRecords()) return;
+  if (!canManageGuests()) return;
   const existing = state.guests.find(g => g.id === id);
   if (!existing || !getVisibleEvents().some(event => event.id === existing.eventId)) return;
 
@@ -1103,7 +1150,7 @@ function openGuestModal(id) {
 /* ---------- Vendors ---------- */
 function renderVendors(container) {
   const user = state.user;
-  const canManage = canManageRecords(user);
+  const canManage = canManageVendors(user);
   const visibleEventIds = new Set(getVisibleEvents().map(event => event.id));
 
   container.innerHTML = `
@@ -1163,7 +1210,7 @@ function renderVendors(container) {
 }
 
 function openVendorModal(id) {
-  if (!canManageRecords()) return;
+  if (!canManageVendors()) return;
   const existing = state.vendors.find(v => v.id === id);
   if (!existing || !getVisibleEvents().some(event => event.id === existing.eventId)) return;
   const eventOptions = getVisibleEvents().map(ev => `<option value="${ev.id}" ${existing.eventId === ev.id ? 'selected' : ''}>${escapeHtml(ev.title)}</option>`).join('');
@@ -1245,7 +1292,7 @@ function openVendorModal(id) {
 /* ---------- Tasks ---------- */
 function renderTasks(container) {
   const user = state.user;
-  const canManage = canManageRecords(user);
+  const canManage = canManageTasks(user);
   const visibleEventIds = new Set(getVisibleEvents().map(event => event.id));
 
   container.innerHTML = `
@@ -1332,7 +1379,7 @@ function renderTasks(container) {
 }
 
 function openTaskModal(id) {
-  if (!canManageRecords()) return;
+  if (!canManageTasks()) return;
   const existing = state.tasks.find(t => t.id === id);
   if (id && !existing) return;
   const events = getVisibleEvents();
@@ -1407,8 +1454,8 @@ function openTaskModal(id) {
 /* ---------- Reports ---------- */
 function renderReports(container) {
   const user = state.user;
-  if (!canManageRecords(user)) {
-    container.innerHTML = `<section><div class="page-head"><span class="kicker">Reports</span><h1>Reports</h1></div><div class="empty-state"><div class="avatar">🔒</div><h2>Reports are available to Administrators and Planners.</h2></div></section>`;
+  if (!canViewReports(user)) {
+    container.innerHTML = `<section><div class="page-head"><span class="kicker">Reports</span><h1>Reports</h1></div><div class="empty-state"><div class="avatar">🔒</div><h2>Reports are available to Admins and Senior Volunteers.</h2></div></section>`;
     return;
   }
 
@@ -1500,17 +1547,17 @@ function renderProfile(container) {
             <div class="avatar" style="width:80px;height:80px;font-size:32px;margin:0 auto var(--sp-lg);">${user.avatar}</div>
             <h2>${escapeHtml(user.name)}</h2>
             <p class="caption" style="color:var(--color-body);">${escapeHtml(user.email)}</p>
-            <span class="badge ${statusBadgeClass(user.role)}" style="margin-top:var(--sp-md);display:inline-block;">${user.role.charAt(0).toUpperCase() + user.role.slice(1)}</span>
+            <span class="badge ${statusBadgeClass(user.role)}" style="margin-top:var(--sp-md);display:inline-block;">${roleLabel(user.role)}</span>
           </div>
         </div>
         <div class="card card-compact">
           <div class="card-body">
             <h3 class="card-title">Role permissions</h3>
             <ul style="list-style:none;padding:0;margin:0;color:var(--color-body);">
-              <li style="padding:var(--sp-xs) 0;border-bottom:var(--hairline);"><strong>Administrator:</strong> Full access to all records, reports, and user management.</li>
-              <li style="padding:var(--sp-xs) 0;border-bottom:var(--hairline);"><strong>Event Planner:</strong> Create and edit events, guests, vendors, and tasks.</li>
-              <li style="padding:var(--sp-xs) 0;border-bottom:var(--hairline);"><strong>Staff:</strong> View records and update task completion.</li>
-              <li style="padding:var(--sp-xs) 0;"><strong>Guest:</strong> Read-only view of assigned events.</li>
+              <li style="padding:var(--sp-xs) 0;border-bottom:var(--hairline);"><strong>Admin:</strong> Manage the team, all event records, and reports.</li>
+              <li style="padding:var(--sp-xs) 0;border-bottom:var(--hairline);"><strong>Senior volunteer:</strong> Lead event planning, manage all records, and view reports.</li>
+              <li style="padding:var(--sp-xs) 0;border-bottom:var(--hairline);"><strong>Junior volunteer:</strong> Manage guest RSVPs and tasks; view events and vendors.</li>
+              <li style="padding:var(--sp-xs) 0;"><strong>Intern:</strong> View event records and update task completion.</li>
             </ul>
           </div>
         </div>
@@ -1518,9 +1565,9 @@ function renderProfile(container) {
       ${user.role === 'admin' ? `
         <section class="card card-compact" style="margin-top:var(--sp-xl);">
           <div class="card-body"><h3 class="card-title">Team accounts</h3>
-            <p class="caption" style="margin-bottom:var(--sp-md);">New sign-ups join as Staff. Change a role to grant or remove planner access.</p>
+            <p class="caption" style="margin-bottom:var(--sp-md);">New accounts start as Intern. Promote trusted teammates as they take on more responsibility.</p>
             <div class="table-wrap"><table><thead><tr><th>Name</th><th>Email</th><th>Role</th></tr></thead><tbody>
-              ${adminUsers.map(account => `<tr><td>${escapeHtml(account.name)}</td><td>${escapeHtml(account.email)}</td><td>${account.email === DEMO_ADMIN.email ? '<span class="badge badge--confirmed">Admin account</span>' : `<select class="member-role" data-user-id="${escapeHtml(account.id)}" aria-label="Role for ${escapeHtml(account.name)}"><option value="staff" ${account.role === 'staff' ? 'selected' : ''}>Staff</option><option value="planner" ${account.role === 'planner' ? 'selected' : ''}>Planner</option><option value="guest" ${account.role === 'guest' ? 'selected' : ''}>Guest</option><option value="admin" ${account.role === 'admin' ? 'selected' : ''}>Admin</option></select>`}</td></tr>`).join('')}
+              ${adminUsers.map(account => `<tr><td>${escapeHtml(account.name)}</td><td>${escapeHtml(account.email)}</td><td>${account.email === DEMO_ADMIN.email ? '<span class="badge badge--confirmed">Admin account</span>' : `<select class="member-role" data-user-id="${escapeHtml(account.id)}" aria-label="Role for ${escapeHtml(account.name)}"><option value="intern" ${account.role === 'intern' ? 'selected' : ''}>Intern</option><option value="junior_volunteer" ${account.role === 'junior_volunteer' ? 'selected' : ''}>Junior volunteer</option><option value="senior_volunteer" ${account.role === 'senior_volunteer' ? 'selected' : ''}>Senior volunteer</option><option value="admin" ${account.role === 'admin' ? 'selected' : ''}>Admin</option></select>`}</td></tr>`).join('')}
             </tbody></table></div>
           </div>
         </section>` : ''}
