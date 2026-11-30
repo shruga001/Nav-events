@@ -178,11 +178,6 @@ function saveState() {
   }
 }
 
-function resetState() {
-  state = JSON.parse(JSON.stringify(SEED_DATA));
-  saveState();
-}
-
 /* ---------------- Helpers ---------------- */
 function $ (sel, ctx = document) { return ctx.querySelector(sel); }
 function $$ (sel, ctx = document) { return Array.from(ctx.querySelectorAll(sel)); }
@@ -442,15 +437,13 @@ function renderLogin(container) {
       <aside class="auth-visual" aria-label="Momentra event planning">
         <a class="auth-wordmark" href="/index.html"><span class="brand-mark">M</span> Momentra</a>
         <div class="auth-visual-copy"><span class="auth-eyebrow">MAKE ROOM FOR WHAT MATTERS</span><h1>Great events<br />start with a<br /><em>little wonder.</em></h1><p>Bring your people, plans, and possibilities together in one thoughtful space.</p></div>
-        <div class="auth-glass-card glass-card-one"><span class="glass-card-label">NEXT GATHERING</span><strong>Spring launch</strong><span>Design the moment · 14 Feb</span></div>
+        <div class="auth-glass-card glass-card-one"><span class="glass-card-label">NEXT GATHERING</span><strong>Your next event</strong><span>Bring every detail together</span></div>
         <div class="auth-glass-card glass-card-two"><span class="glass-dot"></span><span>Every detail, in good hands</span></div>
         <span class="auth-orb auth-orb-one"></span><span class="auth-orb auth-orb-two"></span>
-        <div class="auth-visual-foot"><span>PLAN WITH INTENTION</span><span>01 / 04</span></div>
       </aside>
       <div class="auth-panel">
         <div class="login-card" id="auth-card">
         <a href="/index.html" class="auth-mobile-brand"><span class="brand-mark">M</span><span>Momentra</span></a>
-        <span class="auth-eyebrow auth-panel-eyebrow">YOUR EVENT SPACE</span>
         <h2 id="auth-heading">Welcome back</h2>
         <p class="auth-description" id="auth-description">Sign in to pick up where your plans left off.</p>
         <div class="auth-tabs" role="tablist" aria-label="Choose sign in or sign up"><span class="auth-tab-indicator"></span><button class="auth-tab active" type="button" role="tab" aria-selected="true" data-auth-mode="signin">Sign in</button><button class="auth-tab" type="button" role="tab" aria-selected="false" data-auth-mode="signup">Create account</button></div>
@@ -464,7 +457,6 @@ function renderLogin(container) {
           <div class="field"><label for="login-password">Password</label><input type="password" id="login-password" placeholder="Your password" autocomplete="current-password" required minlength="8" maxlength="128" /></div>
           <button class="btn btn-primary btn-block auth-submit" id="btn-login" type="submit"><span>Sign in</span><span aria-hidden="true">↗</span></button>
         </form>
-        <div class="login-footer"><details class="demo-credentials"><summary>Explore with a demo account</summary><ul><li><span>Admin</span><code>admin@navevents.demo · Admin123!</code></li><li><span>Intern</span><code>intern@navevents.demo · Intern123!</code></li><li><span>Junior volunteer</span><code>junior@navevents.demo · Junior123!</code></li><li><span>Senior volunteer</span><code>senior@navevents.demo · Senior123!</code></li></ul></details><p>Accounts on this demo are saved in this browser.</p></div>
         <div class="auth-legal">By continuing, you agree to make every gathering a little more memorable.</div>
         </div>
       </div>
@@ -1554,7 +1546,6 @@ function renderReports(container) {
           <div class="card-body">
             <h3 class="card-title">Recent activity</h3>
             <div class="report-section">
-              <p class="caption">Data is stored locally in your browser and persists across sessions.</p>
               <p class="caption">Events: ${state.events.map(e => escapeHtml(e.title)).join(', ') || 'none'}</p>
             </div>
           </div>
@@ -1565,13 +1556,6 @@ function renderReports(container) {
 }
 
 document.addEventListener('click', (event) => {
-  if (event.target.closest('#btn-reset-data')) {
-    if (confirm('Reset all data to the demo seed? This cannot be undone.')) {
-      resetState();
-      navigate('login');
-    }
-    return;
-  }
   if (event.target.closest('#btn-logout-page, #btn-logout')) {
     event.preventDefault();
     state.user = null;
@@ -1622,8 +1606,7 @@ function renderProfile(container) {
           </div>
         </section>` : ''}
       <div style="margin-top:var(--sp-xl);">
-        <button class="btn btn-outline" id="btn-reset-data">Reset all demo data</button>
-        <button class="btn btn-outline" id="btn-logout-page" style="margin-left:var(--sp-sm);">Sign out</button>
+        <button class="btn btn-outline" id="btn-logout-page">Sign out</button>
       </div>
     </section>
   `;
