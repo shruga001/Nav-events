@@ -6,7 +6,8 @@
 .login-page {
   position: relative;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: minmax(0, 1fr);
   height: 100vh;
   height: 100dvh;
   min-height: 0;
@@ -19,6 +20,8 @@
 .auth-page .page-container > section { margin: 0; }
 .auth-visual {
   position: relative;
+  grid-column: 1;
+  grid-row: 1;
   display: flex;
   min-height: 0;
   flex-direction: column;
@@ -67,7 +70,7 @@
 .auth-orb-one { right: 4%; bottom: 28%; width: 170px; height: 170px; background: radial-gradient(circle at 35% 35%, rgba(238,210,199,.52), rgba(238,210,199,0) 70%); }
 .auth-orb-two { top: 12%; right: 34%; width: 230px; height: 230px; background: radial-gradient(circle at 35% 35%, rgba(204,190,225,.36), rgba(204,190,225,0) 70%); }
 .auth-visual-foot { position: relative; z-index: 1; display: flex; justify-content: space-between; color: rgba(255,255,255,.55); font-size: 9px; letter-spacing: 1.5px; }
-.auth-panel { position: relative; z-index: 2; display: grid; min-height: 0; place-items: center; padding: clamp(20px, 3vw, 48px); background: #fff; }
+.auth-panel { position: relative; z-index: 2; grid-column: 2; grid-row: 1; display: grid; min-height: 0; place-items: center; padding: clamp(20px, 3vw, 48px); background: #fff; }
 .login-card { position: relative; z-index: 3; width: min(100%, 430px); max-height: 100%; overflow: auto; padding: clamp(22px, 2.5vw, 36px); border: 1px solid #eee9eb; border-radius: 22px; background: #fff; box-shadow: 0 24px 80px rgba(40,30,35,.12); }
 .auth-mobile-brand { display: none; margin-bottom: 34px; color: var(--color-ink); }
 .auth-panel-eyebrow { margin-bottom: 12px; }
@@ -105,8 +108,8 @@
 .auth-page .skip-link { position: fixed; z-index: 10; }
 
 @media (max-width: 920px) {
-  .login-page { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
-  .auth-visual { position: absolute; inset: 0 50% 0 0; min-height: 0; padding: 28px; }
+  .login-page { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .auth-visual { position: absolute; grid-column: auto; grid-row: auto; inset: 0 50% 0 0; min-height: 0; padding: 28px; }
   .auth-wordmark, .auth-visual-copy, .auth-glass-card, .auth-orb, .auth-visual-foot { display: none; }
   .auth-panel { position: relative; z-index: 2; grid-column: 2; width: 100%; min-height: 0; margin: 0; padding: clamp(18px, 4vw, 36px); border-radius: 0; background: #fff; }
   .login-card { width: min(100%, 430px); max-height: 100%; overflow: auto; padding: clamp(18px, 3vw, 30px); }
