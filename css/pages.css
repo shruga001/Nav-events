@@ -153,6 +153,14 @@
   cursor: pointer;
   accent-color: var(--color-accent);
 }
+.task-checkbox[aria-checked="true"] {
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+}
+.task-checkbox:focus-visible {
+  outline: 2px solid var(--color-ink);
+  outline-offset: 2px;
+}
 
 .task-item .info h4 {
   font-family: var(--font-display);

@@ -89,25 +89,49 @@ let state = {
 
 let currentRoute = 'login';
 
+const canManageRecords = (user = state.user) => Boolean(user && ['admin', 'planner'].includes(user.role));
+
+function getVisibleEvents() {
+  if (!state.user || state.user.role !== 'guest') return state.events;
+  const assignedEventIds = new Set(state.guests
+    .filter(guest => (guest.email || '').toLowerCase() === (state.user.email || '').toLowerCase())
+    .map(guest => guest.eventId));
+  return state.events.filter(event => assignedEventIds.has(event.id));
+}
+
 /* ---------------- Storage ---------------- */
 function loadState() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
-      state = { ...SEED_DATA, ...parsed };
-      // ensure user exists
-      if (!state.user) state.user = SEED_DATA.user;
+      state = {
+        ...SEED_DATA,
+        ...parsed,
+        events: Array.isArray(parsed.events) ? parsed.events : SEED_DATA.events,
+        guests: Array.isArray(parsed.guests) ? parsed.guests : SEED_DATA.guests,
+        vendors: Array.isArray(parsed.vendors) ? parsed.vendors : SEED_DATA.vendors,
+        tasks: Array.isArray(parsed.tasks) ? parsed.tasks : SEED_DATA.tasks,
+        user: parsed.user && typeof parsed.user === 'object' ? parsed.user : null,
+      };
       return;
     }
   } catch (e) {
     console.warn('Failed to load state', e);
   }
-  resetState();
+  state = JSON.parse(JSON.stringify(SEED_DATA));
+  state.user = null;
+  saveState();
 }
 
 function saveState() {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    return true;
+  } catch (e) {
+    console.warn('Unable to save NavEvents data in this browser', e);
+    return false;
+  }
 }
 
 function resetState() {
@@ -126,7 +150,7 @@ function fmtDate(iso) {
 }
 
 function fmtMoney(n) {
-  return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 0 }).format(n || 0);
+  return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 0 }).format(Number(n) || 0);
 }
 
 function escapeHtml(text) {
@@ -142,16 +166,30 @@ function statusBadgeClass(status) {
 /* ---------------- Navigation / Routing ---------------- */
 function navigate(route) {
   if (!ROUTES.includes(route)) route = 'home';
+  route = guardRouteAccess(route);
   currentRoute = route;
-  location.hash = route;
+  if (location.hash.replace('#', '') !== route) location.hash = route;
   render();
+}
+
+function guardRouteAccess(route) {
+  if (route === 'login') return 'login';
+  if (!state.user) return 'login';
+  if (route === 'reports' && !canManageRecords()) return 'dashboard';
+  if (state.user.role === 'guest' && ['guests', 'vendors', 'tasks'].includes(route)) return 'events';
+  return route;
 }
 
 function setupRouter() {
   window.addEventListener('hashchange', () => {
-    const route = location.hash.replace('#', '') || 'home';
+    const route = location.hash.replace('#', '') || (state.user ? 'home' : 'login');
     if (!ROUTES.includes(route)) {
-      location.hash = 'home';
+      location.hash = state.user ? 'home' : 'login';
+      return;
+    }
+    const allowedRoute = guardRouteAccess(route);
+    if (allowedRoute !== route) {
+      location.hash = allowedRoute;
       return;
     }
     currentRoute = route;
@@ -169,8 +207,6 @@ function setupRouter() {
     }
   });
 
-  // initial
-  if (!location.hash) location.hash = 'home';
 }
 
 /* ---------------- Auth UI ---------------- */
@@ -185,6 +221,17 @@ function updateAuthUI() {
   const menuSettings = $('#menu-item-settings');
   const btnLogout = $('#btn-logout');
   const navLinks = $$('.nav-link');
+  if (!user) {
+    avatar.textContent = '?';
+    userLabel.textContent = 'Sign in';
+    btnNew.style.display = 'none';
+    navLinks.forEach(link => { link.style.display = 'none'; });
+    if (menuUserName) menuUserName.textContent = 'Signed out';
+    if (menuRole) menuRole.textContent = 'Guest';
+    if (menuSettings) menuSettings.style.display = 'none';
+    if (btnLogout) btnLogout.style.display = 'none';
+    return;
+  }
 
   // role-based nav visibility
   const isAdmin = user.role === 'admin';
@@ -213,15 +260,13 @@ function updateAuthUI() {
       menuRole.className = 'badge ' + statusBadgeClass(user.role);
     }
     if (menuSettings) menuSettings.style.display = isAdmin ? '' : 'none';
-  } else {
-    avatar.textContent = '?';
-    userLabel.textContent = 'Sign in';
-    btnNew.style.display = 'none';
+    if (btnLogout) btnLogout.style.display = '';
   }
 }
 
 function toggleUserMenu() {
   const menu = $('#user-menu');
+  if (!menu) return;
   const expanded = $('#btn-user').getAttribute('aria-expanded') === 'true';
   $('#btn-user').setAttribute('aria-expanded', String(!expanded));
   menu.hidden = expanded;
@@ -230,11 +275,37 @@ function toggleUserMenu() {
 document.addEventListener('click', (e) => {
   const menu = $('#user-menu');
   const btn = $('#btn-user');
+  if (!menu || !btn) return;
   if (!btn.contains(e.target) && !menu.contains(e.target)) {
     btn.setAttribute('aria-expanded', 'false');
     menu.hidden = true;
   }
 });
+
+function setupMobileNavigation() {
+  const toggle = $('#nav-toggle');
+  const menu = $('#nav-menu');
+  if (!toggle || !menu) return;
+  const closeMenu = () => {
+    menu.classList.remove('open');
+    toggle.setAttribute('aria-expanded', 'false');
+    toggle.setAttribute('aria-label', 'Open menu');
+  };
+  toggle.addEventListener('click', () => {
+    const isOpen = menu.classList.toggle('open');
+    toggle.setAttribute('aria-expanded', String(isOpen));
+    toggle.setAttribute('aria-label', isOpen ? 'Close menu' : 'Open menu');
+  });
+  menu.addEventListener('click', (event) => {
+    if (event.target.closest('[data-route]')) closeMenu();
+  });
+  window.addEventListener('resize', () => {
+    if (window.innerWidth > 768) closeMenu();
+  });
+}
+
+$('#btn-user')?.addEventListener('click', toggleUserMenu);
+$('#btn-new-event')?.addEventListener('click', () => openEventModal());
 
 /* ---------------- Rendering: Pages ---------------- */
 function render() {
@@ -243,8 +314,6 @@ function render() {
   updateAuthUI();
 
   const user = state.user;
-  const isStaff = user && user.role === 'staff';
-
   if (!user) {
     renderLogin(container);
     return;
@@ -290,59 +359,69 @@ function renderLogin(container) {
           <span class="brand-name">Nav<span class="brand-accent">Events</span></span>
         </a>
         <h2>Welcome back</h2>
-        <div class="field">
-          <label>Email address</label>
-          <input type="email" id="login-email" placeholder="you@company.com" />
-        </div>
-        <div class="field">
-          <label>Role</label>
-          <select id="login-role">
-            <option value="admin">Administrator</option>
-            <option value="planner">Event Planner</option>
-            <option value="staff">Staff</option>
-            <option value="guest">Guest</option>
-          </select>
-        </div>
-        <button class="btn btn-primary btn-block" id="btn-login">Enter platform</button>
+        <form id="login-form">
+          <div class="field">
+            <label for="login-email">Email address</label>
+            <input type="email" id="login-email" placeholder="you@company.com" />
+          </div>
+          <div class="field">
+            <label for="login-role">Role</label>
+            <select id="login-role">
+              <option value="admin">Administrator</option>
+              <option value="planner">Event Planner</option>
+              <option value="staff">Staff</option>
+              <option value="guest">Guest</option>
+            </select>
+          </div>
+          <button class="btn btn-primary btn-block" id="btn-login" type="submit">Enter platform</button>
+        </form>
         <div class="login-footer">
           Demo accounts pre-loaded &middot; data persists in browser storage
         </div>
       </div>
     </section>
   `;
-  $('#btn-login').addEventListener('click', () => {
+  $('#login-form').addEventListener('submit', (event) => {
+    event.preventDefault();
     const email = $('#login-email').value.trim() || 'demo@navevents.example';
     const role = $('#login-role').value;
     const names = { admin: 'Alex Rivera', planner: 'Maya Patel', staff: 'James Okafor', guest: 'Casey Lee' };
     const avatars = { admin: 'AR', planner: 'MP', staff: 'JO', guest: 'CL' };
+    const seedUser = SEED_DATA.user;
     state.user = {
-      name: names[role] || 'Demo User',
+      name: role === 'guest'
+        ? (state.guests.find(guest => guest.email.toLowerCase() === email.toLowerCase())?.name || names[role])
+        : (role === 'admin' && email.toLowerCase() === seedUser.email ? seedUser.name : names[role] || 'Demo User'),
       email,
       role,
       avatar: avatars[role] || 'DU',
     };
     saveState();
-    navigate('dashboard');
+    navigate(role === 'guest' ? 'events' : 'dashboard');
   });
 }
 
 /* ---------- Dashboard ---------- */
 function renderDashboard(container) {
-  const user = state.user;
-  const totalEvents = state.events.length;
-  const totalGuests = state.guests.length;
-  const totalVendors = state.vendors.length;
-  const totalTasks = state.tasks.length;
-  const completedTasks = state.tasks.filter(t => t.status === 'completed').length;
-  const pendingTasks = state.tasks.filter(t => t.status === 'pending').length;
-  const totalBudget = state.events.reduce((s, e) => s + (e.budget || 0), 0);
-  const confirmedEvents = state.events.filter(e => e.status === 'confirmed').length;
+  const visibleEvents = getVisibleEvents();
+  const visibleEventIds = new Set(visibleEvents.map(event => event.id));
+  const visibleGuests = state.guests.filter(guest => visibleEventIds.has(guest.eventId));
+  const visibleVendors = state.vendors.filter(vendor => visibleEventIds.has(vendor.eventId));
+  const visibleTasks = state.tasks.filter(task => visibleEventIds.has(task.eventId));
+  const totalEvents = visibleEvents.length;
+  const totalGuests = visibleGuests.length;
+  const totalVendors = visibleVendors.length;
+  const totalTasks = visibleTasks.length;
+  const completedTasks = visibleTasks.filter(t => t.status === 'completed').length;
+  const pendingTasks = visibleTasks.filter(t => t.status === 'pending').length;
+  const totalBudget = visibleEvents.reduce((s, e) => s + (Number(e.budget) || 0), 0);
+  const confirmedEvents = visibleEvents.filter(e => e.status === 'confirmed').length;
 
-  const upcomingEvents = [...state.events]
+  const upcomingEvents = [...visibleEvents].filter(event => event.date >= new Date().toISOString().slice(0, 10))
     .sort((a, b) => new Date(a.date) - new Date(b.date))
     .slice(0, 5);
 
-  const openTasks = state.tasks.filter(t => t.status !== 'completed').slice(0, 5);
+  const openTasks = visibleTasks.filter(t => t.status !== 'completed').slice(0, 5);
 
   container.innerHTML = `
     <section>
@@ -384,7 +463,7 @@ function renderDashboard(container) {
           <div class="card-body">
             <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:var(--sp-md);">
               <h3 class="card-title">Upcoming events</h3>
-              ${(user.role === 'admin' || user.role === 'planner')
+              ${canManageRecords(user)
                 ? `<button class="btn btn-outline btn-sm" id="dash-new-event">New Event</button>`
                 : ''}
             </div>
@@ -395,7 +474,7 @@ function renderDashboard(container) {
           <div class="card-body">
             <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:var(--sp-md);">
               <h3 class="card-title">Open tasks</h3>
-              ${(user.role === 'admin' || user.role === 'planner')
+              ${canManageRecords(user)
                 ? `<button class="btn btn-outline btn-sm" id="dash-new-task">New Task</button>`
                 : ''}
             </div>
@@ -458,11 +537,18 @@ function renderDashboard(container) {
   }).join('') || '<p class="caption" style="color:var(--color-body-strong);">No open tasks.</p>';
 
   $$('#dash-tasks .task-checkbox').forEach((cb, i) => {
-    cb.addEventListener('click', () => {
+    const toggleTask = () => {
       const t = openTasks[i];
       t.status = t.status === 'completed' ? 'pending' : 'completed';
       saveState();
       render();
+    };
+    cb.addEventListener('click', toggleTask);
+    cb.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        toggleTask();
+      }
     });
   });
 
@@ -472,7 +558,10 @@ function renderDashboard(container) {
 
 /* ---------- Home ---------- */
 function renderHome(container) {
-  const user = state.user;
+  const visibleEvents = getVisibleEvents();
+  const visibleEventIds = new Set(visibleEvents.map(event => event.id));
+  const visibleGuests = state.guests.filter(guest => visibleEventIds.has(guest.eventId));
+  const visibleVendors = state.vendors.filter(vendor => visibleEventIds.has(vendor.eventId));
   container.innerHTML = `
     <section>
       <div class="page-head">
@@ -483,22 +572,22 @@ function renderHome(container) {
       <div class="toolbar">
         <div></div>
         <div>
-          ${(user.role === 'admin' || user.role === 'planner')
+          ${canManageRecords()
             ? `<button class="btn btn-primary" id="btn-home-new">New Event</button>`
             : ``}
         </div>
       </div>
       <div class="grid grid-cols-3" style="margin-bottom:var(--sp-section);">
         <div class="stat-tile">
-          <span class="stat-value">${state.events.length}</span>
+          <span class="stat-value">${visibleEvents.length}</span>
           <span class="stat-label">Total events</span>
         </div>
         <div class="stat-tile">
-          <span class="stat-value">${state.guests.length}</span>
+          <span class="stat-value">${visibleGuests.length}</span>
           <span class="stat-label">Guest records</span>
         </div>
         <div class="stat-tile">
-          <span class="stat-value">${state.vendors.length}</span>
+          <span class="stat-value">${visibleVendors.length}</span>
           <span class="stat-label">Vendor partners</span>
         </div>
       </div>
@@ -526,7 +615,7 @@ function renderHome(container) {
   `;
 
   const upcoming = $('#home-upcoming');
-  const upcomingEvents = [...state.events]
+  const upcomingEvents = [...visibleEvents].filter(event => event.date >= new Date().toISOString().slice(0, 10))
     .sort((a, b) => new Date(a.date) - new Date(b.date))
     .slice(0, 4);
   upcoming.innerHTML = upcomingEvents.map(ev => `
@@ -544,7 +633,7 @@ function renderHome(container) {
   });
 
   const guestList = $('#home-guests');
-  const recentGuests = state.guests.slice(0, 4);
+  const recentGuests = visibleGuests.slice(0, 4);
   guestList.innerHTML = recentGuests.map(g => {
     const ev = state.events.find(e => e.id === g.eventId);
     return `
@@ -559,12 +648,12 @@ function renderHome(container) {
   }).join('') || '<p class="caption" style="color:var(--color-body-strong);">No guests.</p>';
 
   const taskList = $('#home-tasks');
-  const openTasks = state.tasks.filter(t => t.status !== 'completed').slice(0, 4);
+  const openTasks = state.tasks.filter(t => visibleEventIds.has(t.eventId) && t.status !== 'completed').slice(0, 4);
   taskList.innerHTML = openTasks.map(t => {
     const ev = state.events.find(e => e.id === t.eventId);
     return `
       <div class="task-item">
-        <div class="task-checkbox" aria-label="Mark complete"></div>
+        <div class="task-checkbox" aria-label="Mark complete" role="checkbox" aria-checked="false" tabindex="0"></div>
         <div class="info">
           <h4>${escapeHtml(t.title)}</h4>
           <p>${fmtDate(t.due)} &middot; ${ev ? escapeHtml(ev.title) : '—'}</p>
@@ -574,11 +663,18 @@ function renderHome(container) {
   }).join('') || '<p class="caption" style="color:var(--color-body-strong);">No open tasks.</p>';
 
   $$('#home-tasks .task-checkbox').forEach((cb, i) => {
-    cb.addEventListener('click', () => {
+    const completeTask = () => {
       const t = openTasks[i];
       t.status = 'completed';
       saveState();
       navigate('home');
+    };
+    cb.addEventListener('click', completeTask);
+    cb.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        completeTask();
+      }
     });
   });
 
@@ -588,7 +684,8 @@ function renderHome(container) {
 /* ---------- Events ---------- */
 function renderEvents(container) {
   const user = state.user;
-  const canManage = user.role === 'admin' || user.role === 'planner';
+  const canManage = canManageRecords(user);
+  const visibleEvents = getVisibleEvents();
 
   const statuses = ['All', 'confirmed', 'pending', 'draft', 'completed', 'cancelled'];
   container.innerHTML = `
@@ -622,8 +719,8 @@ function renderEvents(container) {
   function renderEventList() {
     const q = searchInput.value.toLowerCase();
     const f = filterSelect.value;
-    const filtered = state.events.filter(ev => {
-      const matchText = ev.title.toLowerCase().includes(q) || ev.venue.toLowerCase().includes(q);
+    const filtered = visibleEvents.filter(ev => {
+      const matchText = (ev.title || '').toLowerCase().includes(q) || (ev.venue || '').toLowerCase().includes(q);
       const matchStatus = f === 'All' || ev.status === f;
       return matchText && matchStatus;
     });
@@ -642,6 +739,10 @@ function renderEvents(container) {
     $$('.event-card').forEach(card => {
       card.addEventListener('click', (e) => {
         if (e.target.classList.contains('view-btn') || e.target.closest('.view-btn')) return;
+        if (!canManage) {
+          openEventModal(card.getAttribute('data-id'));
+          return;
+        }
         const id = card.getAttribute('data-id');
         openEventModal(id);
       });
@@ -657,6 +758,7 @@ function renderEvents(container) {
             state.vendors = state.vendors.filter(v => v.eventId !== id);
             state.tasks = state.tasks.filter(t => t.eventId !== id);
             saveState();
+            visibleEvents.splice(visibleEvents.findIndex(event => event.id === id), 1);
             renderEventList();
           }
         });
@@ -673,7 +775,7 @@ function renderEvents(container) {
 
 function renderEventCard(ev) {
   const user = state.user;
-  const canManage = user.role === 'admin' || user.role === 'planner';
+  const canManage = canManageRecords(user);
   return `
     <article class="card event-card" data-id="${ev.id}">
       <div class="card-body">
@@ -687,8 +789,7 @@ function renderEventCard(ev) {
           <span><span class="stat-label">Guests</span> <span class="stat-value">${ev.guests}</span></span>
           <span><span class="stat-label">Budget</span> <span class="stat-value">${fmtMoney(ev.budget)}</span></span>
         </div>
-        <div class="card-actions" style="margin-top:var(--sp-lg);display:flex;gap:var(--sp-xs);${canManage ? '' : 'opacity:0.5;pointer-events:none;'}"
-             ${canManage ? '' : 'title="Managers and admins can edit events"'}>
+        <div class="card-actions" style="margin-top:var(--sp-lg);display:flex;gap:var(--sp-xs);">
           <button class="btn btn-outline btn-sm view-btn">View</button>
           ${canManage ? `<button class="btn btn-outline btn-sm delete-btn" style="color:var(--color-error);border-color:var(--color-error);" title="Delete event">Delete</button>` : ``}
         </div>
@@ -700,10 +801,14 @@ function renderEventCard(ev) {
 /* Event modal (create / edit / view) */
 function openEventModal(id) {
   const existing = id ? state.events.find(ev => ev.id === id) : null;
-  const isEdit = !!existing && (state.user.role === 'admin' || state.user.role === 'planner');
+  if (id && (!existing || !getVisibleEvents().some(event => event.id === id))) return;
+  const isEdit = !!existing;
+  if (!isEdit && !canManageRecords()) return;
 
   const statusOptions = ['confirmed', 'pending', 'draft', 'completed', 'cancelled']
     .map(s => `<option value="${s}" ${existing && existing.status === s ? 'selected' : ''}>${s.charAt(0).toUpperCase() + s.slice(1)}</option>`).join('');
+
+  const readOnly = Boolean(existing && !canManageRecords());
 
   const modal = document.createElement('div');
   modal.className = 'modal-overlay';
@@ -717,38 +822,38 @@ function openEventModal(id) {
         <form id="event-form">
           <div class="field">
             <label>Event title</label>
-            <input type="text" id="ev-title" value="${escapeHtml(existing ? existing.title : '')}" required />
+            <input type="text" id="ev-title" value="${escapeHtml(existing ? existing.title : '')}" ${readOnly ? 'readonly' : ''} required />
           </div>
           <div class="field">
             <label>Venue</label>
-            <input type="text" id="ev-venue" value="${escapeHtml(existing ? existing.venue : '')}" required />
+            <input type="text" id="ev-venue" value="${escapeHtml(existing ? existing.venue : '')}" ${readOnly ? 'readonly' : ''} required />
           </div>
           <div class="field">
             <label>Date</label>
-            <input type="date" id="ev-date" value="${existing ? existing.date : ''}" required />
+            <input type="date" id="ev-date" value="${existing ? existing.date : ''}" ${readOnly ? 'readonly' : ''} required />
           </div>
           <div class="field">
             <label>Expected guests</label>
-            <input type="number" id="ev-guests" value="${existing ? existing.guests : ''}" min="0" required />
+            <input type="number" id="ev-guests" value="${existing ? existing.guests : ''}" ${readOnly ? 'readonly' : ''} min="0" required />
           </div>
           <div class="field">
             <label>Budget (USD)</label>
-            <input type="number" id="ev-budget" value="${existing ? existing.budget : ''}" min="0" step="100" required />
+            <input type="number" id="ev-budget" value="${existing ? existing.budget : ''}" ${readOnly ? 'readonly' : ''} min="0" step="100" required />
           </div>
           <div class="field">
             <label>Status</label>
-            <select id="ev-status">${statusOptions}</select>
+            <select id="ev-status" ${readOnly ? 'disabled' : ''}>${statusOptions}</select>
           </div>
           <div class="field">
             <label>Description</label>
-            <textarea id="ev-desc">${escapeHtml(existing ? existing.description : '')}</textarea>
+            <textarea id="ev-desc" ${readOnly ? 'readonly' : ''}>${escapeHtml(existing ? existing.description : '')}</textarea>
           </div>
         </form>
       </div>
       <div class="modal-footer">
         <button class="btn btn-outline" id="btn-modal-cancel">Cancel</button>
         ${isEdit ? `<button class="btn btn-outline" id="btn-modal-delete" style="color:var(--color-error);border-color:var(--color-error);">Delete</button>` : ``}
-        <button class="btn btn-primary" id="btn-modal-save">${isEdit ? 'Save changes' : 'Create event'}</button>
+        ${!readOnly ? `<button class="btn btn-primary" id="btn-modal-save">${isEdit ? 'Save changes' : 'Create event'}</button>` : ''}
       </div>
     </div>
   `;
@@ -760,6 +865,8 @@ function openEventModal(id) {
   modal.querySelector('.modal-close').addEventListener('click', close);
   $('#btn-modal-cancel').addEventListener('click', close);
   modal.addEventListener('click', (e) => { if (e.target === modal) close(); });
+
+  if (readOnly) return;
 
   $('#btn-modal-delete')?.addEventListener('click', () => {
     if (confirm('Delete this event? Related guests, vendors, and tasks will also be removed.')) {
@@ -773,6 +880,7 @@ function openEventModal(id) {
     }
   });
 
+  $('#btn-modal-save').addEventListener('click', () => $('#event-form').requestSubmit());
   $('#event-form').addEventListener('submit', (e) => {
     e.preventDefault();
     const data = {
@@ -799,7 +907,9 @@ function openEventModal(id) {
 /* ---------- Guests ---------- */
 function renderGuests(container) {
   const user = state.user;
-  const canManage = user.role === 'admin' || user.role === 'planner';
+  const canManage = canManageRecords(user);
+  const visibleEventIds = new Set(getVisibleEvents().map(event => event.id));
+  const visibleGuests = state.guests.filter(guest => visibleEventIds.has(guest.eventId));
 
   container.innerHTML = `
     <section>
@@ -847,8 +957,8 @@ function renderGuests(container) {
   function renderGuestTable() {
     const q = searchInput.value.toLowerCase();
     const f = rsvpSelect.value;
-    const rows = state.guests.filter(g => {
-      const matchText = g.name.toLowerCase().includes(q) || g.email.toLowerCase().includes(q);
+    const rows = visibleGuests.filter(g => {
+      const matchText = (g.name || '').toLowerCase().includes(q) || (g.email || '').toLowerCase().includes(q);
       const matchRsvp = f === 'All' || g.rsvp === f;
       return matchText && matchRsvp;
     }).map(g => {
@@ -887,10 +997,11 @@ function renderGuests(container) {
 }
 
 function openGuestModal(id) {
+  if (!canManageRecords()) return;
   const existing = state.guests.find(g => g.id === id);
-  if (!existing) return;
+  if (!existing || !getVisibleEvents().some(event => event.id === existing.eventId)) return;
 
-  const eventOptions = state.events.map(ev => `<option value="${ev.id}" ${existing.eventId === ev.id ? 'selected' : ''}>${escapeHtml(ev.title)}</option>`).join('');
+  const eventOptions = getVisibleEvents().map(ev => `<option value="${ev.id}" ${existing.eventId === ev.id ? 'selected' : ''}>${escapeHtml(ev.title)}</option>`).join('');
 
   const modal = document.createElement('div');
   modal.className = 'modal-overlay';
@@ -943,6 +1054,7 @@ function openGuestModal(id) {
   $('#btn-gt-cancel').addEventListener('click', close);
   modal.addEventListener('click', (e) => { if (e.target === modal) close(); });
 
+  $('#btn-gt-save').addEventListener('click', () => $('#guest-form').requestSubmit());
   $('#guest-form').addEventListener('submit', (e) => {
     e.preventDefault();
     Object.assign(existing, {
@@ -961,7 +1073,8 @@ function openGuestModal(id) {
 /* ---------- Vendors ---------- */
 function renderVendors(container) {
   const user = state.user;
-  const canManage = user.role === 'admin' || user.role === 'planner';
+  const canManage = canManageRecords(user);
+  const visibleEventIds = new Set(getVisibleEvents().map(event => event.id));
 
   container.innerHTML = `
     <section>
@@ -990,13 +1103,13 @@ function renderVendors(container) {
 
   const tbody = $('#vendor-table-body');
   function renderVendorTable() {
-    const rows = state.vendors.map(v => {
+    const rows = state.vendors.filter(vendor => visibleEventIds.has(vendor.eventId)).map(v => {
       const ev = state.events.find(e => e.id === v.eventId);
       return `
         <tr>
           <td>
             <div style="display:flex;align-items:center;gap:var(--sp-sm);">
-              <div class="avatar">${v.name.charAt(0)}</div>
+              <div class="avatar">${escapeHtml((v.name || '?').charAt(0))}</div>
               <div><div style="font-weight:var(--fw-medium);color:var(--color-ink);">${escapeHtml(v.name)}</div></div>
             </div>
           </td>
@@ -1020,9 +1133,10 @@ function renderVendors(container) {
 }
 
 function openVendorModal(id) {
+  if (!canManageRecords()) return;
   const existing = state.vendors.find(v => v.id === id);
-  if (!existing) return;
-  const eventOptions = state.events.map(ev => `<option value="${ev.id}" ${existing.eventId === ev.id ? 'selected' : ''}>${escapeHtml(ev.title)}</option>`).join('');
+  if (!existing || !getVisibleEvents().some(event => event.id === existing.eventId)) return;
+  const eventOptions = getVisibleEvents().map(ev => `<option value="${ev.id}" ${existing.eventId === ev.id ? 'selected' : ''}>${escapeHtml(ev.title)}</option>`).join('');
   const modal = document.createElement('div');
   modal.className = 'modal-overlay';
   modal.innerHTML = `
@@ -1080,6 +1194,7 @@ function openVendorModal(id) {
   modal.querySelector('.modal-close').addEventListener('click', close);
   $('#btn-ven-cancel').addEventListener('click', close);
   modal.addEventListener('click', (e) => { if (e.target === modal) close(); });
+  $('#btn-ven-save').addEventListener('click', () => $('#ven-form').requestSubmit());
   $('#ven-form').addEventListener('submit', (e) => {
     e.preventDefault();
     Object.assign(existing, {
@@ -1100,7 +1215,8 @@ function openVendorModal(id) {
 /* ---------- Tasks ---------- */
 function renderTasks(container) {
   const user = state.user;
-  const canManage = user.role === 'admin' || user.role === 'planner';
+  const canManage = canManageRecords(user);
+  const visibleEventIds = new Set(getVisibleEvents().map(event => event.id));
 
   container.innerHTML = `
     <section>
@@ -1122,7 +1238,7 @@ function renderTasks(container) {
   const list = $('#task-list');
   function renderTaskList() {
     const byStatus = { draft: [], pending: [], completed: [] };
-    state.tasks.forEach(t => {
+    state.tasks.filter(task => visibleEventIds.has(task.eventId)).forEach(t => {
       if (byStatus[t.status]) byStatus[t.status].push(t);
       else byStatus.pending.push(t);
     });
@@ -1145,13 +1261,20 @@ function renderTasks(container) {
     }).join('');
 
     $$('.task-checkbox').forEach(cb => {
-      cb.addEventListener('click', (e) => {
+      const toggleTask = () => {
         const id = cb.closest('.task-item').getAttribute('data-id');
         const t = state.tasks.find(x => x.id === id);
         if (t) {
           t.status = t.status === 'completed' ? 'pending' : 'completed';
           saveState();
           render();
+        }
+      };
+      cb.addEventListener('click', toggleTask);
+      cb.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          toggleTask();
         }
       });
     });
@@ -1179,8 +1302,13 @@ function renderTasks(container) {
 }
 
 function openTaskModal(id) {
+  if (!canManageRecords()) return;
   const existing = state.tasks.find(t => t.id === id);
-  const eventOptions = state.events.map(ev => `<option value="${ev.id}" ${existing && existing.eventId === ev.id ? 'selected' : ''}>${escapeHtml(ev.title)}</option>`).join('');
+  if (id && !existing) return;
+  const events = getVisibleEvents();
+  if (existing && !events.some(event => event.id === existing.eventId)) return;
+  if (!events.length) return;
+  const eventOptions = events.map(ev => `<option value="${ev.id}" ${existing && existing.eventId === ev.id ? 'selected' : ''}>${escapeHtml(ev.title)}</option>`).join('');
   const statusOptions = ['draft', 'pending', 'completed'].map(s => `<option value="${s}" ${existing && existing.status === s ? 'selected' : ''}>${s.charAt(0).toUpperCase() + s.slice(1)}</option>`).join('');
 
   const modal = document.createElement('div');
@@ -1227,6 +1355,7 @@ function openTaskModal(id) {
   modal.querySelector('.modal-close').addEventListener('click', close);
   $('#btn-tsk-cancel').addEventListener('click', close);
   modal.addEventListener('click', (e) => { if (e.target === modal) close(); });
+  $('#btn-tsk-save').addEventListener('click', () => $('#tsk-form').requestSubmit());
   $('#tsk-form').addEventListener('submit', (e) => {
     e.preventDefault();
     const data = {
@@ -1248,7 +1377,7 @@ function openTaskModal(id) {
 /* ---------- Reports ---------- */
 function renderReports(container) {
   const user = state.user;
-  if (user.role === 'staff') {
+  if (!canManageRecords(user)) {
     container.innerHTML = `<section><div class="page-head"><span class="kicker">Reports</span><h1>Reports</h1></div><div class="empty-state"><div class="avatar">🔒</div><h2>Reports are available to Administrators and Planners.</h2></div></section>`;
     return;
   }
@@ -1258,7 +1387,7 @@ function renderReports(container) {
   const totalVendors = state.vendors.length;
   const totalTasks = state.tasks.length;
   const completedTasks = state.tasks.filter(t => t.status === 'completed').length;
-  const totalBudget = state.events.reduce((s, e) => s + (e.budget || 0), 0);
+  const totalBudget = state.events.reduce((s, e) => s + (Number(e.budget) || 0), 0);
   const confirmedEvents = state.events.filter(e => e.status === 'confirmed').length;
 
   const statusCounts = {};
@@ -1308,6 +1437,22 @@ function renderReports(container) {
   `;
 }
 
+document.addEventListener('click', (event) => {
+  if (event.target.closest('#btn-reset-data')) {
+    if (confirm('Reset all data to the demo seed? This cannot be undone.')) {
+      resetState();
+      navigate('login');
+    }
+    return;
+  }
+  if (event.target.closest('#btn-logout-page, #btn-logout')) {
+    event.preventDefault();
+    state.user = null;
+    saveState();
+    navigate('login');
+  }
+});
+
 /* ---------- Profile ---------- */
 function renderProfile(container) {
   const user = state.user;
@@ -1346,35 +1491,17 @@ function renderProfile(container) {
     </section>
   `;
 
-  $('#btn-reset-data').addEventListener('click', () => {
-    if (confirm('Reset all data to the demo seed? This cannot be undone.')) {
-      resetState();
-      render();
-    }
-  });
-  $('#btn-logout-page').addEventListener('click', () => {
-    state.user = null;
-    saveState();
-    navigate('login');
-  });
 }
 
 /* ---------- Global logout from nav ---------- */
-document.addEventListener('click', (e) => {
-  if (e.target.id === 'btn-logout' || e.target.closest('#btn-logout')) {
-    e.preventDefault();
-    state.user = null;
-    saveState();
-    navigate('login');
-  }
-});
-
 /* ---------------- Boot ---------------- */
 function init() {
   loadState();
   setupRouter();
-  // render once router has set initial hash
-  if (!location.hash) location.hash = 'home';
+  setupMobileNavigation();
+  const requestedRoute = location.hash.replace('#', '') || (state.user ? 'home' : 'login');
+  currentRoute = ROUTES.includes(requestedRoute) ? guardRouteAccess(requestedRoute) : (state.user ? 'home' : 'login');
+  if (location.hash.replace('#', '') !== currentRoute) location.hash = currentRoute;
   render();
 }
 

@@ -159,7 +159,22 @@
   .grid-cols-3 { grid-template-columns: repeat(2, 1fr); }
 }
 @media (max-width: 768px) {
-  .nav-menu { display: none; }
+  .nav-menu {
+    display: none;
+    position: absolute;
+    top: var(--nav-height);
+    left: 0;
+    right: 0;
+    padding: var(--sp-sm) var(--sp-base) var(--sp-base);
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--sp-xxs);
+    background: var(--color-surface-card);
+    border-bottom: var(--hairline);
+    box-shadow: var(--shadow-card);
+  }
+  .nav-menu.open { display: flex; }
+  .nav-link { padding: var(--sp-sm) var(--sp-base); }
   .nav-toggle { display: block; }
   .nav-actions { gap: var(--sp-xs); }
   .nav-cta { display: none !important; }
