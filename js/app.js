@@ -157,6 +157,18 @@ function setupRouter() {
     currentRoute = route;
     render();
   });
+
+  // Nav link clicks (data-route attributes)
+  document.addEventListener('click', (e) => {
+    const link = e.target.closest('[data-route]');
+    if (!link) return;
+    const route = link.getAttribute('data-route');
+    if (ROUTES.includes(route)) {
+      e.preventDefault();
+      navigate(route);
+    }
+  });
+
   // initial
   if (!location.hash) location.hash = 'home';
 }
