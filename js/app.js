@@ -429,6 +429,7 @@ function renderLogin(container) {
 
 /* ---------- Dashboard ---------- */
 function renderDashboard(container) {
+  const user = state.user;
   const visibleEvents = getVisibleEvents();
   const visibleEventIds = new Set(visibleEvents.map(event => event.id));
   const visibleGuests = state.guests.filter(guest => visibleEventIds.has(guest.eventId));
@@ -584,6 +585,7 @@ function renderDashboard(container) {
 
 /* ---------- Home ---------- */
 function renderHome(container) {
+  const user = state.user;
   const visibleEvents = getVisibleEvents();
   const visibleEventIds = new Set(visibleEvents.map(event => event.id));
   const visibleGuests = state.guests.filter(guest => visibleEventIds.has(guest.eventId));
