@@ -326,6 +326,150 @@ function renderLogin(container) {
   });
 }
 
+/* ---------- Dashboard ---------- */
+function renderDashboard(container) {
+  const user = state.user;
+  const totalEvents = state.events.length;
+  const totalGuests = state.guests.length;
+  const totalVendors = state.vendors.length;
+  const totalTasks = state.tasks.length;
+  const completedTasks = state.tasks.filter(t => t.status === 'completed').length;
+  const pendingTasks = state.tasks.filter(t => t.status === 'pending').length;
+  const totalBudget = state.events.reduce((s, e) => s + (e.budget || 0), 0);
+  const confirmedEvents = state.events.filter(e => e.status === 'confirmed').length;
+
+  const upcomingEvents = [...state.events]
+    .sort((a, b) => new Date(a.date) - new Date(b.date))
+    .slice(0, 5);
+
+  const openTasks = state.tasks.filter(t => t.status !== 'completed').slice(0, 5);
+
+  container.innerHTML = `
+    <section>
+      <div class="page-head">
+        <span class="kicker">Dashboard</span>
+        <h1>Overview</h1>
+        <p>At-a-glance view of your events, guests, vendors, budgets, and task progress.</p>
+      </div>
+
+      <div class="stat-grid">
+        <div class="stat-tile">
+          <span class="stat-value">${totalEvents}</span>
+          <span class="stat-label">Total events</span>
+        </div>
+        <div class="stat-tile">
+          <span class="stat-value">${confirmedEvents}</span>
+          <span class="stat-label">Confirmed events</span>
+        </div>
+        <div class="stat-tile">
+          <span class="stat-value">${totalGuests}</span>
+          <span class="stat-label">Guest records</span>
+        </div>
+        <div class="stat-tile">
+          <span class="stat-value">${totalVendors}</span>
+          <span class="stat-label">Vendors</span>
+        </div>
+        <div class="stat-tile">
+          <span class="stat-value">${fmtMoney(totalBudget)}</span>
+          <span class="stat-label">Combined budget</span>
+        </div>
+        <div class="stat-tile">
+          <span class="stat-value">${completedTasks}/${totalTasks}</span>
+          <span class="stat-label">Tasks completed</span>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-2">
+        <div class="card card-compact">
+          <div class="card-body">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:var(--sp-md);">
+              <h3 class="card-title">Upcoming events</h3>
+              ${(user.role === 'admin' || user.role === 'planner')
+                ? `<button class="btn btn-outline btn-sm" id="dash-new-event">New Event</button>`
+                : ''}
+            </div>
+            <div class="upcoming-list" id="dash-upcoming"></div>
+          </div>
+        </div>
+        <div class="card card-compact">
+          <div class="card-body">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:var(--sp-md);">
+              <h3 class="card-title">Open tasks</h3>
+              ${(user.role === 'admin' || user.role === 'planner')
+                ? `<button class="btn btn-outline btn-sm" id="dash-new-task">New Task</button>`
+                : ''}
+            </div>
+            <div id="dash-tasks"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card card-compact" style="margin-top:var(--sp-lg);">
+        <div class="card-body">
+          <h3 class="card-title">Task progress</h3>
+          <div style="display:flex;gap:var(--sp-lg);margin-top:var(--sp-md);">
+            <div style="flex:1;">
+              <div style="display:flex;justify-content:space-between;font-size:var(--caption);margin-bottom:var(--sp-xs);">
+                <span>Completed</span>
+                <span>${completedTasks}</span>
+              </div>
+              <div style="background:var(--color-surface-strong);height:8px;border-radius:4px;overflow:hidden;">
+                <div style="background:var(--color-success);height:100%;width:${totalTasks ? Math.round((completedTasks / totalTasks) * 100) : 0}%;"></div>
+              </div>
+            </div>
+            <div style="flex:1;">
+              <div style="display:flex;justify-content:space-between;font-size:var(--caption);margin-bottom:var(--sp-xs);">
+                <span>Pending</span>
+                <span>${pendingTasks}</span>
+              </div>
+              <div style="background:var(--color-surface-strong);height:8px;border-radius:4px;overflow:hidden;">
+                <div style="background:var(--color-muted);height:100%;width:${totalTasks ? Math.round((pendingTasks / totalTasks) * 100) : 0}%;"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  `;
+
+  const upcomingList = $('#dash-upcoming');
+  upcomingList.innerHTML = upcomingEvents.map(ev => `
+    <div class="upcoming-item" style="cursor:default;">
+      <div class="avatar">${ev.title.charAt(0)}</div>
+      <div class="info">
+        <h4>${escapeHtml(ev.title)}</h4>
+        <p>${fmtDate(ev.date)} &middot; ${escapeHtml(ev.status)}</p>
+      </div>
+    </div>
+  `).join('') || '<p class="caption" style="color:var(--color-body-strong);">No upcoming events.</p>';
+
+  const taskList = $('#dash-tasks');
+  taskList.innerHTML = openTasks.map(t => {
+    const ev = state.events.find(e => e.id === t.eventId);
+    return `
+      <div class="task-item" style="cursor:default;">
+        <div class="task-checkbox" aria-label="Toggle task completion" role="checkbox" aria-checked="${t.status === 'completed'}" tabindex="0"></div>
+        <div class="info" style="flex:1;">
+          <h4>${escapeHtml(t.title)}</h4>
+          <p>Due ${fmtDate(t.due)} &middot; ${ev ? escapeHtml(ev.title) : '—'}</p>
+        </div>
+      </div>
+    `;
+  }).join('') || '<p class="caption" style="color:var(--color-body-strong);">No open tasks.</p>';
+
+  $$('#dash-tasks .task-checkbox').forEach((cb, i) => {
+    cb.addEventListener('click', () => {
+      const t = openTasks[i];
+      t.status = t.status === 'completed' ? 'pending' : 'completed';
+      saveState();
+      render();
+    });
+  });
+
+  $('#dash-new-event')?.addEventListener('click', () => openEventModal());
+  $('#dash-new-task')?.addEventListener('click', () => openTaskModal());
+}
+
 /* ---------- Home ---------- */
 function renderHome(container) {
   const user = state.user;
